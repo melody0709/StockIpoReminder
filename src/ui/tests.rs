@@ -500,10 +500,21 @@ fn repayment_account_icons_and_semantic_fallbacks_are_correctly_registered() {
         PaymentAccountKind::Mortgage,
         PaymentAccountKind::AutoLoan,
         PaymentAccountKind::CreditLoan,
+        PaymentAccountKind::OnlineLoan,
     ] {
         let svg = account_icon_svg(None, kind, None);
         assert!(svg.starts_with(b"<svg"), "语义降级必须生成有效 SVG");
         assert!(svg.len() > 100, "SVG 资源不能过短");
+    }
+
+    for platform in ["alipay", "jd", "meituan", "webank", "douyin"] {
+        let svg = account_icon_svg(Some(platform), PaymentAccountKind::OnlineLoan, None);
+        assert!(
+            svg.starts_with(b"<svg"),
+            "平台 {} 必须生成有效 SVG",
+            platform
+        );
+        assert!(svg.len() > 100, "平台 SVG 不能过短");
     }
 
     let custom = account_icon_svg(

@@ -289,6 +289,11 @@ pub(crate) fn refresh_finance_ui(ui: &MainWindow, runtime: &RuntimeHandle) -> bo
             (String::new(), 0)
         };
 
+        let effective_bank_id = account
+            .bank_id
+            .as_deref()
+            .or_else(|| crate::finance::infer_institution_from_alias(&account.alias).map(|b| b.id));
+
         entries.push((
             status.next_due,
             closed,
@@ -298,7 +303,7 @@ pub(crate) fn refresh_finance_ui(ui: &MainWindow, runtime: &RuntimeHandle) -> bo
                 account_kind: account.kind.label().into(),
                 bank: account.bank_display_name().into(),
                 bank_icon: account_icon(
-                    account.bank_id.as_deref(),
+                    effective_bank_id,
                     account.kind,
                     account.bank_name.as_deref(),
                 ),
@@ -541,6 +546,7 @@ fn account_kind(index: i32) -> Result<PaymentAccountKind> {
         1 => Ok(PaymentAccountKind::Mortgage),
         2 => Ok(PaymentAccountKind::AutoLoan),
         3 => Ok(PaymentAccountKind::CreditLoan),
+        4 => Ok(PaymentAccountKind::OnlineLoan),
         _ => anyhow::bail!("还款账户类型无效"),
     }
 }
@@ -575,7 +581,7 @@ fn editing_unknown_bank(ui: &MainWindow, accounts: &[PaymentAccount]) -> Option<
 }
 
 fn install_form_models(ui: &MainWindow, unknown: Option<(String, String)>) {
-    let mut labels = vec!["未指定银行".to_owned()];
+    let mut labels = vec!["未指定银行/机构".to_owned()];
     let mut ids = vec![String::new()];
     labels.extend(
         BANK_REGISTRY
@@ -618,11 +624,16 @@ fn update_form_bank_icon(ui: &MainWindow) {
         1 => PaymentAccountKind::Mortgage,
         2 => PaymentAccountKind::AutoLoan,
         3 => PaymentAccountKind::CreditLoan,
+        4 => PaymentAccountKind::OnlineLoan,
         _ => PaymentAccountKind::CreditCard,
     };
+    let alias = ui.get_credit_form_alias();
+    let effective_bank_id = bank_id
+        .as_deref()
+        .or_else(|| crate::finance::infer_institution_from_alias(alias.as_str()).map(|b| b.id));
     let custom_name = ui.get_credit_form_bank_name();
     ui.set_credit_form_bank_icon(account_icon(
-        bank_id.as_deref(),
+        effective_bank_id,
         kind,
         Some(custom_name.as_str()),
     ));
@@ -638,6 +649,7 @@ fn update_form_preview(ui: &MainWindow, runtime: &RuntimeHandle) {
             1 => "房贷",
             2 => "车贷",
             3 => "信用贷",
+            4 => "网贷",
             _ => "信用卡",
         };
         let bank_label = if bank_id.as_deref() == Some("other") {
@@ -1036,6 +1048,7 @@ pub(crate) fn wire_finance_callbacks(ui: &MainWindow, runtime: RuntimeHandle) {
             PaymentAccountKind::Mortgage => 1,
             PaymentAccountKind::AutoLoan => 2,
             PaymentAccountKind::CreditLoan => 3,
+            PaymentAccountKind::OnlineLoan => 4,
         });
         ui.set_credit_form_alias(account.alias.clone().into());
         ui.set_credit_form_alias_manual(true);

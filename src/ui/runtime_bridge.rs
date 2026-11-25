@@ -111,7 +111,8 @@ fn finance_target(reminders: &[crate::finance::FinanceReminder]) -> String {
             crate::finance::FinanceKind::CreditCard
             | crate::finance::FinanceKind::Mortgage
             | crate::finance::FinanceKind::AutoLoan
-            | crate::finance::FinanceKind::CreditLoan => {
+            | crate::finance::FinanceKind::CreditLoan
+            | crate::finance::FinanceKind::OnlineLoan => {
                 format!("finance:payment:{}", item.source_id)
             }
         };
@@ -140,7 +141,8 @@ fn finance_alert_text(reminders: &[crate::finance::FinanceReminder]) -> (String,
             crate::finance::FinanceKind::CreditCard
             | crate::finance::FinanceKind::Mortgage
             | crate::finance::FinanceKind::AutoLoan
-            | crate::finance::FinanceKind::CreditLoan => "点击查看详情".to_owned(),
+            | crate::finance::FinanceKind::CreditLoan
+            | crate::finance::FinanceKind::OnlineLoan => "点击查看详情".to_owned(),
         };
         (item.title.clone(), body)
     } else {

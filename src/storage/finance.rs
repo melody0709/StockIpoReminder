@@ -1075,20 +1075,22 @@ mod tests {
     fn multiple_new_payment_accounts_persist_independently() {
         let (database, root) = database();
         for (id, kind) in [
-            ("multi-card", PaymentAccountKind::CreditCard),
-            ("multi-mortgage", PaymentAccountKind::Mortgage),
             ("multi-auto", PaymentAccountKind::AutoLoan),
+            ("multi-card", PaymentAccountKind::CreditCard),
             ("multi-credit-loan", PaymentAccountKind::CreditLoan),
+            ("multi-mortgage", PaymentAccountKind::Mortgage),
+            ("multi-online-loan", PaymentAccountKind::OnlineLoan),
         ] {
             database.save_payment_account(&account(id, kind)).unwrap();
         }
         let mut accounts = database.payment_accounts().unwrap();
         accounts.sort_by(|left, right| left.id.cmp(&right.id));
-        assert_eq!(accounts.len(), 4);
+        assert_eq!(accounts.len(), 5);
         assert_eq!(accounts[0].id, "multi-auto");
         assert_eq!(accounts[1].id, "multi-card");
         assert_eq!(accounts[2].id, "multi-credit-loan");
         assert_eq!(accounts[3].id, "multi-mortgage");
+        assert_eq!(accounts[4].id, "multi-online-loan");
 
         let mut edited = database.payment_account("multi-card").unwrap().unwrap();
         edited.alias = "只改这一条".into();
@@ -1358,6 +1360,24 @@ mod tests {
     }
 
     #[test]
+    fn online_loan_persistence_and_platform_bank_ids() {
+        let (database, root) = database();
+        let mut loan = account("online-1", PaymentAccountKind::OnlineLoan);
+        loan.alias = "京东白条".into();
+        loan.bank_id = Some("jd".into());
+        loan.amount = Some(1000.0);
+        loan.total_amount = Some(1000.0);
+        database.save_payment_account(&loan).unwrap();
+
+        let loaded = database.payment_account("online-1").unwrap().unwrap();
+        assert_eq!(loaded.kind, PaymentAccountKind::OnlineLoan);
+        assert_eq!(loaded.bank_id.as_deref(), Some("jd"));
+        assert_eq!(loaded.amount, Some(1000.0));
+        assert_eq!(loaded.total_amount, Some(1000.0));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn credit_card_amount_is_bound_to_cycle_while_loan_amount_is_not() {
         let (database, root) = database();
         let mut card = account("card-cycle", PaymentAccountKind::CreditCard);
@@ -1397,6 +1417,7 @@ mod tests {
             PaymentAccountKind::Mortgage,
             PaymentAccountKind::AutoLoan,
             PaymentAccountKind::CreditLoan,
+            PaymentAccountKind::OnlineLoan,
         ] {
             let mut account = account(kind.as_str(), kind);
             account.first_tracked_cycle = current.clone();

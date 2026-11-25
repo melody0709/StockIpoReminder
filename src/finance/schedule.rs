@@ -183,6 +183,7 @@ mod tests {
             ("mortgage", PaymentAccountKind::Mortgage),
             ("auto", PaymentAccountKind::AutoLoan),
             ("credit_loan", PaymentAccountKind::CreditLoan),
+            ("online_loan", PaymentAccountKind::OnlineLoan),
         ] {
             database.save_payment_account(&account(id, kind)).unwrap();
             database
@@ -217,6 +218,10 @@ mod tests {
         assert!(reminders.iter().any(|item| {
             item.kind == FinanceKind::CreditLoan
                 && item.occurrence_key == "credit_loan:credit_loan:2026-10:3:2026-10-05"
+        }));
+        assert!(reminders.iter().any(|item| {
+            item.kind == FinanceKind::OnlineLoan
+                && item.occurrence_key == "online_loan:online_loan:2026-10:3:2026-10-05"
         }));
         let _ = std::fs::remove_dir_all(root);
     }

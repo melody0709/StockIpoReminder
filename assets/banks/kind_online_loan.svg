@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <rect width="96" height="96" rx="20" fill="#4338ca"/>
+  <!-- Mobile Phone Outline -->
+  <rect x="24" y="16" width="48" height="64" rx="8" fill="none" stroke="#ffffff" stroke-width="4"/>
+  <circle cx="48" cy="72" r="2.5" fill="#ffffff"/>
+  <line x1="40" y1="22" x2="56" y2="22" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  <!-- Screen Area -->
+  <rect x="29" y="27" width="38" height="38" rx="4" fill="#ffffff" opacity="0.15"/>
+  <!-- Coin & Flow -->
+  <circle cx="43" cy="46" r="9" fill="#fbbf24"/>
+  <circle cx="43" cy="46" r="6.5" fill="#f59e0b"/>
+  <!-- Pure vector CNY Currency glyph -->
+  <path d="M43 45 L40.5 40 M43 45 L45.5 40 M43 45 V51 M40.5 46.5 H45.5 M41 49 H45" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M51 52 L60 42 M60 42 L54 42 M60 42 L60 48" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

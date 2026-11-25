@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use anyhow::{Context, Result, bail};
 use chrono::{Datelike, NaiveDate, NaiveTime};
 
-use super::{FinanceKind, FinanceReminder, bank_definition};
+use super::{FinanceKind, FinanceReminder, bank_definition, infer_institution_from_alias};
 use crate::{
     core::at,
     model::{ChinaDateTime, time},
@@ -18,6 +18,7 @@ pub(crate) enum PaymentAccountKind {
     Mortgage,
     AutoLoan,
     CreditLoan,
+    OnlineLoan,
 }
 
 impl PaymentAccountKind {
@@ -27,6 +28,7 @@ impl PaymentAccountKind {
             Self::Mortgage => "mortgage",
             Self::AutoLoan => "auto_loan",
             Self::CreditLoan => "credit_loan",
+            Self::OnlineLoan => "online_loan",
         }
     }
 
@@ -36,6 +38,7 @@ impl PaymentAccountKind {
             Self::Mortgage => "房贷",
             Self::AutoLoan => "车贷",
             Self::CreditLoan => "信用贷",
+            Self::OnlineLoan => "网贷",
         }
     }
 
@@ -45,11 +48,15 @@ impl PaymentAccountKind {
             Self::Mortgage => FinanceKind::Mortgage,
             Self::AutoLoan => FinanceKind::AutoLoan,
             Self::CreditLoan => FinanceKind::CreditLoan,
+            Self::OnlineLoan => FinanceKind::OnlineLoan,
         }
     }
 
     pub(crate) fn is_loan(self) -> bool {
-        matches!(self, Self::Mortgage | Self::AutoLoan | Self::CreditLoan)
+        matches!(
+            self,
+            Self::Mortgage | Self::AutoLoan | Self::CreditLoan | Self::OnlineLoan
+        )
     }
 }
 
@@ -62,6 +69,7 @@ impl std::str::FromStr for PaymentAccountKind {
             "mortgage" | "房贷" => Ok(Self::Mortgage),
             "auto_loan" | "车贷" => Ok(Self::AutoLoan),
             "credit_loan" | "信用贷" => Ok(Self::CreditLoan),
+            "online_loan" | "网贷" => Ok(Self::OnlineLoan),
             _ => bail!("未知还款账户类型：{value}"),
         }
     }
@@ -116,7 +124,15 @@ impl PaymentAccount {
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| "未知银行".to_owned()),
-            None => "未填写银行".to_owned(),
+            None => {
+                if let Some(inferred) = infer_institution_from_alias(&self.alias) {
+                    inferred.display_name.to_owned()
+                } else if self.kind == PaymentAccountKind::OnlineLoan {
+                    "未指定机构".to_owned()
+                } else {
+                    "未填写银行".to_owned()
+                }
+            }
         }
     }
 }
@@ -1001,6 +1017,47 @@ mod tests {
             PaymentAccountKind::from_str("信用贷").unwrap(),
             PaymentAccountKind::CreditLoan
         );
+
+        let online = PaymentAccountKind::OnlineLoan;
+        assert_eq!(online.as_str(), "online_loan");
+        assert_eq!(online.label(), "网贷");
+        assert!(online.is_loan());
+        assert_eq!(
+            PaymentAccountKind::from_str("online_loan").unwrap(),
+            PaymentAccountKind::OnlineLoan
+        );
+        assert_eq!(
+            PaymentAccountKind::from_str("网贷").unwrap(),
+            PaymentAccountKind::OnlineLoan
+        );
+    }
+
+    #[test]
+    fn payment_account_bank_display_name_infers_platform_and_fallback() {
+        let mut account = PaymentAccount {
+            id: "online-jd".into(),
+            kind: PaymentAccountKind::OnlineLoan,
+            alias: "京东白条".into(),
+            bank_id: None,
+            bank_name: None,
+            ..card()
+        };
+        assert_eq!(account.bank_display_name(), "京东金融");
+
+        account.alias = "支付宝借呗".into();
+        assert_eq!(account.bank_display_name(), "支付宝");
+
+        account.alias = "支付宝浙商银行信用贷".into();
+        assert_eq!(account.bank_display_name(), "支付宝");
+
+        account.alias = "美团信用贷".into();
+        assert_eq!(account.bank_display_name(), "美团金融");
+
+        account.alias = "普通借款".into();
+        assert_eq!(account.bank_display_name(), "未指定机构");
+
+        account.kind = PaymentAccountKind::CreditCard;
+        assert_eq!(account.bank_display_name(), "未填写银行");
     }
 
     #[test]

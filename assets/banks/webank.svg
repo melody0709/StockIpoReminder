@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <rect width="96" height="96" rx="20" fill="#0052D9"/>
+  <!-- WeBank brand-color badge: "WE" monogram rebuilt as pure vector (not an official asset) -->
+  <g transform="translate(18, 32) scale(1.65)" fill="#ffffff">
+    <path d="M 0,0 4.5,17.8 H 8.7 L 12,6.2 15.3,17.8 H 19.5 L 24,0 H 19.8 L 17.3,11.4 14,0 H 9.9 L 6.6,11.4 4.2,0 Z"/>
+    <path d="m 25.5,8.5 c 0,-5.2 3.8,-8.8 9.1,-8.8 5.4,0 8.7,3.6 8.7,8.6 0,0.5 -0.1,1 -0.1,1.4 H 29.5 c 0.3,2.7 2.2,4.5 5.1,4.5 2.1,0 3.8,-0.9 4.8,-2.5 l 3.3,1.8 c -1.6,2.6 -4.5,4.2 -8.1,4.2 -5.6,0 -9.1,-3.9 -9.1,-9.2 z m 13.7,-1.5 c -0.2,-2.3 -2,-4 -4.6,-4 -2.6,0 -4.4,1.6 -4.8,4 z"/>
+  </g>
+</svg>

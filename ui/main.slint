@@ -1021,12 +1021,20 @@ export component MainWindow inherits Window {
                         Text { text: "类型"; color: #cbd5e1; vertical-alignment: center; }
                         ComboBox {
                             width: 112px;
-                            model: ["信用卡", "房贷", "车贷", "信用贷"];
+                            model: ["信用卡", "房贷", "车贷", "信用贷", "网贷"];
                             current-index <=> root.credit-form-kind-index;
                             enabled: !root.credit-form-editing;
                             selected => { root.preview-credit-form(); }
                         }
-                        LineEdit { text <=> root.credit-form-alias; placeholder-text: "别名，例如 招行 Visa / 住房贷款"; horizontal-stretch: 1; edited(text) => { root.credit-form-alias-manual = true; } }
+                        LineEdit {
+                            text <=> root.credit-form-alias;
+                            placeholder-text: root.credit-form-kind-index == 4 ? "别名，例如 支付宝借呗 / 京东白条 / 美团借钱" : "别名，例如 招行 Visa / 住房贷款";
+                            horizontal-stretch: 1;
+                            edited(text) => {
+                                root.credit-form-alias-manual = true;
+                                root.preview-credit-form();
+                            }
+                        }
                     }
                     HorizontalBox {
                         spacing: 8px;

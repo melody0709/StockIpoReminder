@@ -21,6 +21,7 @@ pub(crate) enum FinanceKind {
     Mortgage,
     AutoLoan,
     CreditLoan,
+    OnlineLoan,
 }
 
 impl FinanceKind {
@@ -31,6 +32,7 @@ impl FinanceKind {
             Self::Mortgage => "mortgage",
             Self::AutoLoan => "auto_loan",
             Self::CreditLoan => "credit_loan",
+            Self::OnlineLoan => "online_loan",
         }
     }
 }

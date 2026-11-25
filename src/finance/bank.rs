@@ -124,6 +124,46 @@ pub(crate) const BANK_REGISTRY: &[BankDefinition] = &[
         aliases: &["CZB", "CZBANK"],
     },
     BankDefinition {
+        id: "alipay",
+        display_name: "支付宝",
+        aliases: &[
+            "借呗",
+            "花呗",
+            "蚂蚁借呗",
+            "蚂蚁花呗",
+            "网商银行",
+            "网商贷",
+            "Alipay",
+        ],
+    },
+    BankDefinition {
+        id: "jd",
+        display_name: "京东金融",
+        aliases: &["京东", "京东白条", "白条", "金条", "京东金条", "JD"],
+    },
+    BankDefinition {
+        id: "meituan",
+        display_name: "美团金融",
+        aliases: &["美团", "美团借钱", "美团月付", "美团信用贷"],
+    },
+    BankDefinition {
+        id: "webank",
+        display_name: "微众银行",
+        aliases: &[
+            "微粒贷",
+            "微众",
+            "微信微粒贷",
+            "微信分付",
+            "微信借款",
+            "WeBank",
+        ],
+    },
+    BankDefinition {
+        id: "douyin",
+        display_name: "抖音金融",
+        aliases: &["抖音", "放心借", "抖音月付", "今日头条借条"],
+    },
+    BankDefinition {
         id: "other",
         display_name: "其他银行",
         aliases: &["其它银行"],
@@ -205,6 +245,11 @@ pub(crate) fn account_icon_svg(
         Some("njcb") => Cow::Borrowed(include_bytes!("../../assets/banks/njcb.svg")),
         Some("nbcb") => Cow::Borrowed(include_bytes!("../../assets/banks/nbcb.svg")),
         Some("czbank") => Cow::Borrowed(include_bytes!("../../assets/banks/czbank.svg")),
+        Some("alipay") => Cow::Borrowed(include_bytes!("../../assets/banks/alipay.svg")),
+        Some("jd") => Cow::Borrowed(include_bytes!("../../assets/banks/jd.svg")),
+        Some("meituan") => Cow::Borrowed(include_bytes!("../../assets/banks/meituan.svg")),
+        Some("webank") => Cow::Borrowed(include_bytes!("../../assets/banks/webank.svg")),
+        Some("douyin") => Cow::Borrowed(include_bytes!("../../assets/banks/douyin.svg")),
         Some("other") => {
             if let Some(name) = custom_name.map(str::trim).filter(|n| !n.is_empty()) {
                 Cow::Owned(generate_monogram_svg(name))
@@ -224,6 +269,9 @@ pub(crate) fn account_icon_svg(
             }
             PaymentAccountKind::CreditLoan => {
                 Cow::Borrowed(include_bytes!("../../assets/banks/kind_credit_loan.svg"))
+            }
+            PaymentAccountKind::OnlineLoan => {
+                Cow::Borrowed(include_bytes!("../../assets/banks/kind_online_loan.svg"))
             }
         },
         _ => Cow::Borrowed(include_bytes!("../../assets/banks/bank_building.svg")),
@@ -274,6 +322,44 @@ pub(crate) fn bank_id_for_name(value: &str) -> Option<&'static str> {
         .map(|bank| bank.id)
 }
 
+/// 根据账户别名智能推断金融机构/平台（用于未指定银行时的智能匹配与图标兜底）
+pub(crate) fn infer_institution_from_alias(alias: &str) -> Option<&'static BankDefinition> {
+    let clean = alias.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let lower_alias = clean.to_lowercase();
+    // 1. 优先匹配互联网金融与信贷平台（避免被联合贷中的通道银行稀释平台心智）
+    const INTERNET_PLATFORMS: &[&str] = &["alipay", "jd", "meituan", "webank", "douyin"];
+    for id in INTERNET_PLATFORMS {
+        if let Some(bank) = bank_definition(id) {
+            if clean.contains(bank.display_name) {
+                return Some(bank);
+            }
+            for alias_word in bank.aliases {
+                if clean.contains(alias_word) || lower_alias.contains(&alias_word.to_lowercase()) {
+                    return Some(bank);
+                }
+            }
+        }
+    }
+    // 2. 其次匹配各大商业银行
+    for bank in BANK_REGISTRY {
+        if bank.id == "other" || INTERNET_PLATFORMS.contains(&bank.id) {
+            continue;
+        }
+        if clean.contains(bank.display_name) {
+            return Some(bank);
+        }
+        for alias_word in bank.aliases {
+            if clean.contains(alias_word) || lower_alias.contains(&alias_word.to_lowercase()) {
+                return Some(bank);
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn legacy_bank_id(value: Option<&str>) -> Option<String> {
     let value = value?.trim();
     if value.is_empty() {
@@ -290,16 +376,16 @@ mod tests {
 
     #[test]
     fn registry_has_stable_unique_ids_and_all_planned_banks() {
-        assert_eq!(BANK_REGISTRY.len(), 22);
+        assert_eq!(BANK_REGISTRY.len(), 27);
         let ids = BANK_REGISTRY
             .iter()
             .map(|bank| bank.id)
             .collect::<BTreeSet<_>>();
-        assert_eq!(ids.len(), 22);
+        assert_eq!(ids.len(), 27);
         for id in [
             "icbc", "abc", "boc", "ccb", "bankcomm", "psbc", "cmb", "citic", "spdb", "cmbc", "cib",
             "ceb", "hxb", "pingan", "cgb", "bob", "bos", "jsbank", "njcb", "nbcb", "czbank",
-            "other",
+            "alipay", "jd", "meituan", "webank", "douyin", "other",
         ] {
             assert!(ids.contains(id), "缺少银行 ID：{id}");
         }
@@ -405,6 +491,7 @@ mod tests {
             PaymentAccountKind::Mortgage,
             PaymentAccountKind::AutoLoan,
             PaymentAccountKind::CreditLoan,
+            PaymentAccountKind::OnlineLoan,
         ] {
             let img = account_icon(None, kind, None);
             let size = img.size();
@@ -427,5 +514,38 @@ mod tests {
             "Custom monogram with XML special chars failed to render: {:?}",
             size
         );
+    }
+
+    #[test]
+    fn infer_institution_from_alias_matches_platforms_and_banks() {
+        assert_eq!(
+            infer_institution_from_alias("京东白条").map(|b| b.id),
+            Some("jd")
+        );
+        assert_eq!(
+            infer_institution_from_alias("支付宝借呗").map(|b| b.id),
+            Some("alipay")
+        );
+        assert_eq!(
+            infer_institution_from_alias("支付宝浙商银行信用贷").map(|b| b.id),
+            Some("alipay")
+        );
+        assert_eq!(
+            infer_institution_from_alias("美团信用贷").map(|b| b.id),
+            Some("meituan")
+        );
+        assert_eq!(
+            infer_institution_from_alias("微信微粒贷借款").map(|b| b.id),
+            Some("webank")
+        );
+        assert_eq!(
+            infer_institution_from_alias("抖音放心借").map(|b| b.id),
+            Some("douyin")
+        );
+        assert_eq!(
+            infer_institution_from_alias("工行车贷").map(|b| b.id),
+            Some("icbc")
+        );
+        assert_eq!(infer_institution_from_alias("普通个人借款"), None);
     }
 }

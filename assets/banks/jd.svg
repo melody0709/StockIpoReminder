@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <rect width="96" height="96" rx="20" fill="#E1251B"/>
+  <!-- JD brand-color badge: simplified Joy silhouette rebuilt as pure vector (not an official asset) -->
+  <g fill="#ffffff" transform="translate(48, 48) scale(1.15) translate(-48, -48)">
+    <path d="M48 20 C36 20 28 29 28 42 C28 50 32 57 37 61 L37 70 C37 73 40 76 44 76 L52 76 C56 76 59 73 59 70 L59 61 C64 57 68 50 68 42 C68 29 60 20 48 20 Z M41 38 C43.2 38 45 39.8 45 42 C45 44.2 43.2 46 41 46 C38.8 46 37 44.2 37 42 C37 39.8 38.8 38 41 38 Z M55 38 C57.2 38 59 39.8 59 42 C59 44.2 57.2 46 55 46 C52.8 46 51 44.2 51 42 C51 39.8 52.8 38 55 38 Z M48 55 C43 55 39.5 51 39.5 49 L56.5 49 C56.5 51 53 55 48 55 Z"/>
+  </g>
+</svg>
