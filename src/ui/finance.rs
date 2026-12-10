@@ -333,11 +333,7 @@ pub(crate) fn refresh_finance_ui(ui: &MainWindow, runtime: &RuntimeHandle) -> bo
                 remind_text: format!(
                     "{} 提醒{}",
                     account.remind_time.format("%H:%M"),
-                    if account.overdue_enabled {
-                        " · 逾期次日再提醒"
-                    } else {
-                        ""
-                    }
+                    overdue_reminder_note(account.overdue_enabled)
                 )
                 .into(),
                 final_cycle_text: final_cycle_text.into(),
@@ -376,6 +372,15 @@ pub(crate) fn refresh_finance_ui(ui: &MainWindow, runtime: &RuntimeHandle) -> bo
     );
     ui.set_credit_summary(summary.into());
     true
+}
+
+/// 列表卡片与编辑表单共用的逾期提醒文案，避免两处说法不一致。
+pub(crate) fn overdue_reminder_note(overdue_enabled: bool) -> &'static str {
+    if overdue_enabled {
+        " · 逾期后每天提醒"
+    } else {
+        ""
+    }
 }
 
 pub(crate) fn format_monthly_summary(

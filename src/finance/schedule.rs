@@ -225,4 +225,86 @@ mod tests {
         }));
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn overdue_reminders_repeat_daily_through_the_database_until_marked_paid() {
+        let root = std::env::temp_dir().join(format!(
+            "stock-ipo-overdue-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let database = Database::new(&root);
+        database.initialize().unwrap();
+        let mut loan = account("loan", PaymentAccountKind::OnlineLoan);
+        loan.due_day = 20;
+        loan.lead_days = vec![3, 0];
+        loan.overdue_enabled = true;
+        loan.first_tracked_cycle = "2026-11".into();
+        loan.final_cycle = None;
+        database.save_payment_account(&loan).unwrap();
+        database
+            .set_payment_account_rules_changed_at_for_test("loan", dt("2026-11-01T00:00:00+08:00"))
+            .unwrap();
+
+        // 模拟运行时把到点的提醒标记为已展示。
+        let present = |now: &str| {
+            for reminder in due_finance_reminders(&database, dt(now), |_| false).unwrap() {
+                database
+                    .mark_finance_shown(
+                        reminder.kind.as_str(),
+                        &reminder.source_id,
+                        &reminder.occurrence_key,
+                        reminder.event_date,
+                    )
+                    .unwrap();
+            }
+        };
+        let reminders_at = |now: &str| {
+            due_finance_reminders(&database, dt(now), |_| false)
+                .unwrap()
+                .into_iter()
+                .map(|reminder| (reminder.occurrence_key, reminder.title))
+                .collect::<Vec<_>>()
+        };
+        let wake_at = |now: &str| next_finance_wake(&database, dt(now), &BTreeMap::new()).unwrap();
+
+        present("2026-11-17T09:00:00+08:00");
+        present("2026-11-20T09:00:00+08:00");
+        present("2026-11-21T09:00:00+08:00");
+        assert!(
+            reminders_at("2026-11-21T15:00:00+08:00").is_empty(),
+            "逾期第 1 天展示过就不再重复"
+        );
+
+        let second_day = reminders_at("2026-11-22T09:00:00+08:00");
+        assert_eq!(second_day.len(), 1);
+        assert_eq!(
+            second_day[0].0,
+            "online_loan:loan:2026-11:overdue:2026-11-20:2026-11-22"
+        );
+        assert_eq!(second_day[0].1, "网贷还款提醒 · 已逾期 2 天");
+        present("2026-11-22T09:00:00+08:00");
+
+        let fifth_day = reminders_at("2026-11-25T09:00:00+08:00");
+        assert_eq!(fifth_day.len(), 1);
+        assert_eq!(fifth_day[0].1, "网贷还款提醒 · 已逾期 5 天");
+        assert_eq!(
+            wake_at("2026-11-25T10:00:00+08:00"),
+            Some(dt("2026-11-26T09:00:00+08:00")),
+            "逾期未还时下一次唤醒是明天的提醒时间"
+        );
+
+        database
+            .mark_payment_account_paid("loan", "2026-11")
+            .unwrap();
+        assert!(
+            reminders_at("2026-11-26T09:00:00+08:00").is_empty(),
+            "标记本期已还后不再提醒"
+        );
+        assert_eq!(
+            wake_at("2026-11-26T09:00:00+08:00"),
+            Some(dt("2026-12-17T09:00:00+08:00")),
+            "已还后下一次唤醒是下一账期的提前提醒"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

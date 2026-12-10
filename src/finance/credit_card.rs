@@ -556,17 +556,37 @@ fn reminder(
     }
 }
 
-fn overdue_reminder(account: &PaymentAccount, cycle: &str, due: NaiveDate) -> FinanceReminder {
-    let date = due.succ_opt().unwrap_or(due);
+/// 最早一笔已到还款日但未标记已还的账期及其还款日；没有则返回 None。
+///
+/// 逾期提醒只跟最早的一笔：它与列表上的「已逾期 N 天」和「本期已还」按钮
+/// 指向同一个账期，每个账户每天最多提醒一次，不按未还账期数叠加。
+fn earliest_due_cycle(
+    account: &PaymentAccount,
+    settled: Option<&str>,
+    today: NaiveDate,
+) -> Option<(String, NaiveDate)> {
+    let cycle = earliest_unsettled_cycle(account, settled, today)?;
+    let due = due_on_for_cycle(&cycle, account.due_day).ok()?;
+    Some((cycle, due))
+}
+
+fn overdue_reminder(
+    account: &PaymentAccount,
+    cycle: &str,
+    due: NaiveDate,
+    today: NaiveDate,
+) -> FinanceReminder {
+    let overdue_days = (today - due).num_days();
     let label = account.kind.label();
     FinanceReminder {
         kind: account.kind.finance_kind(),
         source_id: account.id.clone(),
-        occurrence_key: occurrence_key(account, cycle, "overdue", due),
-        event_date: date,
-        due_at: at(date, account.remind_time),
-        valid_until: end_of_day(date),
-        title: format!("{label}还款提醒 · 已逾期 1 天"),
+        // 提醒键带上提醒日期：逾期期间每天都是一条新的提醒，当天展示过不再重复。
+        occurrence_key: format!("{}:{today}", occurrence_key(account, cycle, "overdue", due)),
+        event_date: today,
+        due_at: at(today, account.remind_time),
+        valid_until: end_of_day(today),
+        title: format!("{label}还款提醒 · 已逾期 {overdue_days} 天"),
         body: format!(
             "{}的还款日是 {}，目前仍未标记已还。\n若已还款，请打开还款提醒页标记本期；本程序不代表银行入账。",
             account.alias,
@@ -619,19 +639,39 @@ pub(crate) fn due_reminders(
                 }
             }
         }
-        if account.overdue_enabled {
-            let date = due.succ_opt().unwrap_or(due);
-            let due_at = at(date, account.remind_time);
-            if due_at >= account.rules_changed_at && due_at <= now && now < end_of_day(date) {
-                let item = overdue_reminder(account, &cycle, due);
-                if !is_shown(&item.occurrence_key) {
-                    reminders.push(item);
-                }
+    }
+    // 逾期后每天到提醒时间再提醒一次，直到标记本期已还。
+    // 若在今天的提醒时间之后改过提醒规则，今天不再补发，明天恢复。
+    if account.overdue_enabled
+        && let Some((cycle, due)) = earliest_due_cycle(account, settled, today)
+        && due < today
+    {
+        let due_at = at(today, account.remind_time);
+        if due_at >= account.rules_changed_at && due_at <= now {
+            let item = overdue_reminder(account, &cycle, due, today);
+            if !is_shown(&item.occurrence_key) {
+                reminders.push(item);
             }
         }
     }
     reminders.sort_by_key(|item| item.due_at);
     reminders
+}
+
+/// 逾期提醒序列（还款日次日起每天一个时间槽）中，now 之后最近的一个提醒时间。
+fn next_overdue_slot(
+    due: NaiveDate,
+    account: &PaymentAccount,
+    now: ChinaDateTime,
+) -> Option<ChinaDateTime> {
+    let today = now.date_naive();
+    let date = due.succ_opt()?.max(today);
+    let candidate = at(date, account.remind_time);
+    if candidate > now && candidate >= account.rules_changed_at {
+        return Some(candidate);
+    }
+    let candidate = at(date.succ_opt()?, account.remind_time);
+    (candidate > now && candidate >= account.rules_changed_at).then_some(candidate)
 }
 
 pub(crate) fn next_future(
@@ -642,7 +682,8 @@ pub(crate) fn next_future(
     if !account.enabled || account.closed_at.is_some() {
         return None;
     }
-    let current = cycle_key(now.date_naive());
+    let today = now.date_naive();
+    let current = cycle_key(today);
     let mut next = None;
     for offset in -1..=LOOKAHEAD_MONTHS {
         let cycle = shift_cycle(&current, offset).ok()?;
@@ -668,15 +709,15 @@ pub(crate) fn next_future(
                 next = Some(at_candidate);
             }
         }
-        if account.overdue_enabled {
-            let overdue_at = at(due.succ_opt().unwrap_or(due), account.remind_time);
-            if overdue_at >= account.rules_changed_at
-                && overdue_at > now
-                && next.is_none_or(|current| overdue_at < current)
-            {
-                next = Some(overdue_at);
-            }
-        }
+    }
+    // 逾期提醒每天一个时间槽：已逾期的账户排到今天（提醒时间未过）或明天的提醒时间，
+    // 今天到期的账户排到明天；标记本期已还后不再产生唤醒。
+    if account.overdue_enabled
+        && let Some((_, due)) = earliest_due_cycle(account, settled, today)
+        && let Some(overdue_at) = next_overdue_slot(due, account, now)
+        && next.is_none_or(|current| overdue_at < current)
+    {
+        next = Some(overdue_at);
     }
     next
 }
@@ -825,7 +866,7 @@ mod tests {
         assert!(
             reminders
                 .iter()
-                .any(|item| item.occurrence_key == "card:2026-02:overdue:2026-02-28")
+                .any(|item| item.occurrence_key == "card:2026-02:overdue:2026-02-28:2026-03-01")
         );
     }
 
@@ -843,7 +884,142 @@ mod tests {
         assert!(
             reminders
                 .iter()
-                .any(|item| item.occurrence_key == "card:2026-12:overdue:2026-12-31")
+                .any(|item| item.occurrence_key == "card:2026-12:overdue:2026-12-31:2027-01-01")
+        );
+    }
+
+    fn overdue_items(
+        now: &str,
+        account: &PaymentAccount,
+        settled: Option<&str>,
+    ) -> Vec<FinanceReminder> {
+        due_reminders(dt(now), account, settled, |_| false)
+            .into_iter()
+            .filter(|item| item.occurrence_key.contains(":overdue:"))
+            .collect()
+    }
+
+    #[test]
+    fn overdue_reminder_repeats_every_day_while_unsettled() {
+        let card = card();
+        // 提醒时间未到不提醒。
+        assert!(overdue_items("2026-10-07T08:59:00+08:00", &card, None).is_empty());
+        for (now, days) in [
+            ("2026-10-06T09:00:00+08:00", 1),
+            ("2026-10-07T09:00:00+08:00", 2),
+            ("2026-10-25T21:30:00+08:00", 20),
+        ] {
+            let day = &now[..10];
+            let items = overdue_items(now, &card, None);
+            assert_eq!(items.len(), 1, "每个账户每天最多一条逾期提醒：{now}");
+            assert_eq!(
+                items[0].occurrence_key,
+                format!("card:2026-10:overdue:2026-10-05:{day}")
+            );
+            assert_eq!(items[0].title, format!("信用卡还款提醒 · 已逾期 {days} 天"));
+            assert_eq!(items[0].primary_action_cycle.as_deref(), Some("2026-10"));
+            assert_eq!(items[0].event_date.to_string(), day);
+            assert_eq!(items[0].valid_until, dt(&format!("{day}T23:59:59+08:00")));
+        }
+    }
+
+    #[test]
+    fn overdue_reminder_is_not_repeated_within_the_same_day() {
+        let card = card();
+        let reminders = due_reminders(dt("2026-10-07T09:00:00+08:00"), &card, None, |key| {
+            key == "card:2026-10:overdue:2026-10-05:2026-10-07"
+        });
+        assert!(reminders.is_empty(), "当天已展示过的逾期提醒不再重复");
+    }
+
+    #[test]
+    fn overdue_reminder_stops_when_settled_disabled_paused_or_closed() {
+        let card = card();
+        let now = "2026-10-07T09:00:00+08:00";
+        assert_eq!(
+            overdue_items(now, &card, None).len(),
+            1,
+            "对照组：未还时每天提醒"
+        );
+        assert!(
+            overdue_items(now, &card, Some("2026-10")).is_empty(),
+            "标记本期已还后停止"
+        );
+        assert_eq!(
+            next_future(dt(now), &card, Some("2026-10")),
+            Some(dt("2026-11-02T09:00:00+08:00")),
+            "已还后下一次唤醒回到下一账期的提前提醒"
+        );
+
+        let mut disabled = card.clone();
+        disabled.overdue_enabled = false;
+        assert!(
+            due_reminders(dt(now), &disabled, None, |_| false).is_empty(),
+            "关闭逾期提醒后不再提醒"
+        );
+
+        let mut paused = card.clone();
+        paused.enabled = false;
+        assert!(
+            due_reminders(dt(now), &paused, None, |_| false).is_empty(),
+            "暂停账户不提醒"
+        );
+
+        let mut closed = card.clone();
+        closed.closed_at = Some(dt(now));
+        assert!(
+            due_reminders(dt(now), &closed, None, |_| false).is_empty(),
+            "已结清账户不提醒"
+        );
+    }
+
+    #[test]
+    fn overdue_reminder_keeps_following_cycles_older_than_the_previous_month() {
+        // 逾期超过一个月：最早未还账期早于上个月，也必须继续每天提醒。
+        let mut card = card();
+        card.first_tracked_cycle = "2026-08".into();
+        card.rules_changed_at = dt("2026-08-01T00:00:00+08:00");
+        let items = overdue_items("2026-11-25T09:00:00+08:00", &card, None);
+        assert_eq!(items.len(), 1, "只提醒最早的一笔，不按未还账期数叠加");
+        assert_eq!(
+            items[0].occurrence_key,
+            "card:2026-08:overdue:2026-08-05:2026-11-25"
+        );
+        assert_eq!(items[0].title, "信用卡还款提醒 · 已逾期 112 天");
+    }
+
+    #[test]
+    fn rules_changed_after_todays_reminder_time_skips_today_only() {
+        let mut card = card();
+        card.rules_changed_at = dt("2026-10-07T09:30:00+08:00");
+        assert!(
+            due_reminders(dt("2026-10-07T10:00:00+08:00"), &card, None, |_| false).is_empty(),
+            "今天的提醒时间之后改了规则，今天不再补发"
+        );
+        assert_eq!(
+            overdue_items("2026-10-08T09:00:00+08:00", &card, None).len(),
+            1,
+            "第二天恢复"
+        );
+    }
+
+    #[test]
+    fn next_future_schedules_the_next_daily_overdue_slot() {
+        let card = card();
+        // 今天的提醒时间还没到：排到今天。
+        assert_eq!(
+            next_future(dt("2026-10-07T08:00:00+08:00"), &card, None),
+            Some(dt("2026-10-07T09:00:00+08:00"))
+        );
+        // 今天的提醒时间已经过点：排到明天。
+        assert_eq!(
+            next_future(dt("2026-10-07T10:00:00+08:00"), &card, None),
+            Some(dt("2026-10-08T09:00:00+08:00"))
+        );
+        // 今天到期：明天是逾期的第一天，早于下一账期的提前提醒。
+        assert_eq!(
+            next_future(dt("2026-10-05T10:00:00+08:00"), &card, None),
+            Some(dt("2026-10-06T09:00:00+08:00"))
         );
     }
 

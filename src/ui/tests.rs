@@ -336,6 +336,21 @@ fn repayment_form_and_account_list_never_share_the_vertical_viewport() {
 }
 
 #[test]
+fn overdue_reminder_labels_match_between_list_and_editor() {
+    // 列表卡片与编辑表单的逾期文案是同一句，并且与调度行为一致：逾期后每天提醒，直到标记已还。
+    use crate::ui::finance::overdue_reminder_note;
+
+    assert_eq!(overdue_reminder_note(true), " · 逾期后每天提醒");
+    assert_eq!(overdue_reminder_note(false), "");
+    let ui =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/main.slint")).unwrap();
+    assert!(
+        ui.contains("checked <=> root.credit-form-overdue; label: \"逾期后每天提醒\";"),
+        "编辑表单的逾期开关文案必须与列表卡片一致"
+    );
+}
+
+#[test]
 fn repayment_delete_buttons_fit_and_confirm_at_minimum_and_normal_window_sizes() {
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
     use slint::platform::{PointerEventButton, WindowEvent};
@@ -388,7 +403,7 @@ fn repayment_delete_buttons_fit_and_confirm_at_minimum_and_normal_window_sizes()
                 due_text: "2026-11-30".into(),
                 status_text: "还有 19 天".into(),
                 lead_text: "提前 3 天 / 当天".into(),
-                remind_text: "09:00 提醒 · 逾期次日再提醒".into(),
+                remind_text: "09:00 提醒 · 逾期后每天提醒".into(),
                 final_cycle_text: if is_loan { "未设置结束月" } else { "" }.into(),
                 is_loan,
                 can_pay,

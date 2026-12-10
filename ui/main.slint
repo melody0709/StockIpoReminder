@@ -1101,7 +1101,7 @@ export component MainWindow inherits Window {
                     }
                     HorizontalBox {
                         spacing: 10px;
-                        Toggle { checked <=> root.credit-form-overdue; label: "逾期次日补提醒"; }
+                        Toggle { checked <=> root.credit-form-overdue; label: "逾期后每天提醒"; }
                         Toggle { checked <=> root.credit-form-enabled; label: "启用"; }
                         Rectangle { horizontal-stretch: 1; }
                         ActionButton { label: "取消"; compact: root.compact-width; clicked => { root.credit-confirm-delete = ""; root.credit-confirm-close = ""; root.clear-credit-editor(); } }
