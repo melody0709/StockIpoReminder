@@ -122,6 +122,7 @@ pub fn parse_eastmoney(raw: &str, fetched: ChinaDateTime) -> Result<Vec<Candidat
                 published_at: None,
                 exchange,
                 board: detect_board(exchange, Some(&code), market.as_deref()),
+                security_kind: SecurityKind::Stock,
                 security_code: Some(code),
                 apply_code: text(item, "APPLY_CODE"),
                 legacy_code: None,
@@ -138,6 +139,7 @@ pub fn parse_eastmoney(raw: &str, fetched: ChinaDateTime) -> Result<Vec<Candidat
                 status,
                 announcement_url: None,
                 sessions: vec![],
+                bond_meta: None,
             })
         })
         .collect())

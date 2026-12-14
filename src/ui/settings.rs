@@ -57,6 +57,7 @@ pub(crate) fn apply_settings(ui: &MainWindow, settings: &AppSettings) {
     ui.set_shanghai_enabled(settings.shanghai_enabled);
     ui.set_shenzhen_enabled(settings.shenzhen_enabled);
     ui.set_beijing_enabled(settings.beijing_enabled);
+    ui.set_convertible_bond_enabled(settings.convertible_bond_enabled);
     ui.set_shanghai_start(
         settings
             .shanghai_broker_accept_start

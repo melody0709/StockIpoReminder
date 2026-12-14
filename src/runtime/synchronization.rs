@@ -96,11 +96,13 @@ pub(crate) fn synchronize(
     let collectors: [(
         &str,
         fn(&reqwest::blocking::Client, &dyn Fn() -> bool) -> Result<CollectorOutput>,
-    ); 4] = [
+    ); 6] = [
         ("eastmoney", network::collect_eastmoney),
         ("sse", network::collect_sse),
         ("cninfo", network::collect_cninfo),
         ("bse", network::collect_bse),
+        ("cninfo-bond", network::collect_cninfo_bond),
+        ("eastmoney-bond", network::collect_eastmoney_bond),
     ];
     let mut successful_sources = 0usize;
     let mut failed_sources = 0usize;
@@ -108,6 +110,10 @@ pub(crate) fn synchronize(
     let cancelled = || stop_requested.load(Ordering::Acquire);
     for (source, collect) in collectors {
         ensure_not_stopping(stop_requested)?;
+        // 可转债提醒关闭时不发起债券请求：债券来源只服务债券任务。
+        if source.ends_with("-bond") && !settings.convertible_bond_enabled {
+            continue;
+        }
         let now = now_china();
         if !database.source_can_attempt(source, now)?.0 {
             probe_backed_off_source(database, client, source, now, stop_requested)?;
@@ -120,7 +126,7 @@ pub(crate) fn synchronize(
                 let record_count = output.candidates.len();
                 let audit_state = output.audit.state();
                 let audit_summary = output.audit.summary();
-                database.save_source_run(
+                database.save_source_run_with_retry_after(
                     output.source,
                     output.started,
                     audit_state,
@@ -129,6 +135,7 @@ pub(crate) fn synchronize(
                     Some(&output.hash),
                     Some(&output.schema),
                     audit_summary.as_deref(),
+                    output.retry_after,
                 )?;
                 candidates.extend(output.candidates);
                 successful_sources += 1;
@@ -179,12 +186,15 @@ pub(crate) fn synchronize(
             .map(|events| {
                 events
                     .into_iter()
-                    .filter(|event| settings.exchange_enabled(event.exchange))
+                    .filter(|event| {
+                        settings.exchange_enabled(event.exchange)
+                            && settings.security_kind_enabled(event.security_kind)
+                    })
                     .count()
             })
             .unwrap_or_default();
         let missing_sources = missing_required_sources(&settings, &successful_source_names);
-        let conclusion = sync_conclusion(
+        let mut conclusion = sync_conclusion(
             started,
             now_china(),
             today_count,
@@ -193,6 +203,12 @@ pub(crate) fn synchronize(
             &successful_source_names,
             &missing_sources,
         );
+        append_bond_coverage_note(
+            database,
+            &settings,
+            &successful_source_names,
+            &mut conclusion,
+        )?;
         let message = format!("{reason_text}；{}", conclusion.summary);
         update_snapshot(ui_state, |value| {
             value.is_synchronizing = false;
@@ -207,7 +223,9 @@ pub(crate) fn synchronize(
 
     let today = now_china().date_naive();
     candidates.retain(|candidate| {
-        settings.exchange_enabled(candidate.exchange) && candidate.stable_identity().is_some()
+        settings.exchange_enabled(candidate.exchange)
+            && settings.security_kind_enabled(candidate.security_kind)
+            && candidate.stable_identity().is_some()
     });
     let groups: Vec<Vec<Candidate>> = group_candidates(candidates)
         .into_values()
@@ -249,11 +267,17 @@ pub(crate) fn synchronize(
         let combined = group;
         let mut documents = Vec::new();
         if should_check_announcements(&provisional) {
-            let provider = match provisional.exchange {
-                Exchange::Shanghai => "sse-announcement",
-                Exchange::Shenzhen => "cninfo-announcement",
-                Exchange::Beijing => "bse-announcement",
-                _ => "announcement",
+            let provider = if provisional.is_bond() {
+                // 可转债公告只走巨潮全站检索，沪深债券都归入 cninfo-announcement，
+                // 不借用 sse-announcement 名称，避免健康页把备用通道误显示成官方检索。
+                "cninfo-announcement"
+            } else {
+                match provisional.exchange {
+                    Exchange::Shanghai => "sse-announcement",
+                    Exchange::Shenzhen => "cninfo-announcement",
+                    Exchange::Beijing => "bse-announcement",
+                    _ => "announcement",
+                }
             };
             let now = now_china();
             let can_attempt = if let Some(can_attempt) = announcement_attempts.get(provider) {
@@ -273,8 +297,16 @@ pub(crate) fn synchronize(
                 stats.attempted_events += 1;
                 let from =
                     provisional.apply_date.unwrap_or(now.date_naive()) - chrono::Duration::days(14);
-                let to =
-                    provisional.apply_date.unwrap_or(now.date_naive()) + chrono::Duration::days(7);
+                // 可转债上市日在申购后 2–4 周，远超股票的 +7 天窗口；
+                // 用 listing_date 作为上限（缺失时回退到 +45 天），确保上市公告书落在窗口内。
+                let to = if provisional.is_bond() {
+                    provisional
+                        .listing_date
+                        .map(|date| date + chrono::Duration::days(7))
+                        .unwrap_or_else(|| now.date_naive() + chrono::Duration::days(45))
+                } else {
+                    provisional.apply_date.unwrap_or(now.date_naive()) + chrono::Duration::days(7)
+                };
                 let search = announcement::search(client, &provisional, from, to, &cancelled);
                 ensure_not_stopping(stop_requested)?;
                 match search {
@@ -364,10 +396,13 @@ pub(crate) fn synchronize(
     let today_count = database
         .today_events()?
         .into_iter()
-        .filter(|event| settings.exchange_enabled(event.exchange))
+        .filter(|event| {
+            settings.exchange_enabled(event.exchange)
+                && settings.security_kind_enabled(event.security_kind)
+        })
         .count();
     let missing_sources = missing_required_sources(&settings, &successful_source_names);
-    let conclusion = sync_conclusion(
+    let mut conclusion = sync_conclusion(
         started,
         now_china(),
         today_count,
@@ -376,6 +411,12 @@ pub(crate) fn synchronize(
         &successful_source_names,
         &missing_sources,
     );
+    append_bond_coverage_note(
+        database,
+        &settings,
+        &successful_source_names,
+        &mut conclusion,
+    )?;
     database.save_sync_conclusion(&conclusion)?;
     update_snapshot(ui_state, |value| {
         value.is_synchronizing = false;
@@ -424,6 +465,46 @@ pub(crate) fn missing_required_sources(
         .into_iter()
         .filter(|source| !successful_sources.contains(source))
         .collect()
+}
+
+/// 债券来源单独统计：覆盖不完整时只追加可转债说明，不改变「今日无新股」结论。
+pub(crate) fn missing_bond_sources(
+    settings: &AppSettings,
+    successful_sources: &HashSet<&'static str>,
+) -> Vec<&'static str> {
+    if !settings.convertible_bond_enabled {
+        return Vec::new();
+    }
+    ["cninfo-bond", "eastmoney-bond"]
+        .into_iter()
+        .filter(|source| !successful_sources.contains(source))
+        .collect()
+}
+
+pub(crate) fn append_bond_coverage_note(
+    database: &Database,
+    settings: &AppSettings,
+    successful_sources: &HashSet<&'static str>,
+    conclusion: &mut SyncConclusion,
+) -> Result<()> {
+    if !settings.convertible_bond_enabled {
+        return Ok(());
+    }
+    let missing = missing_bond_sources(settings, successful_sources);
+    let note = if missing.is_empty() {
+        let today_bonds = database
+            .today_events()?
+            .into_iter()
+            .filter(|event| event.is_bond() && settings.exchange_enabled(event.exchange))
+            .count();
+        (today_bonds == 0).then(|| "今日无可转债申购任务".to_owned())
+    } else {
+        Some(format!("可转债来源覆盖不完整（{}）", missing.join("、")))
+    };
+    if let Some(note) = note {
+        conclusion.summary.push_str(&format!("；{note}"));
+    }
+    Ok(())
 }
 
 pub(crate) fn probe_backed_off_source(

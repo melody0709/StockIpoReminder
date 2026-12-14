@@ -1,0 +1,24 @@
+{
+  "ipo": [],
+  "registration": [],
+  "roadshow": [],
+  "subscribe": [
+    {
+      "secCode": "113712",
+      "secName": "圣晖转债",
+      "orgId": "9900052777",
+      "plate": "012001",
+      "companyCode": "603163",
+      "companyShortName": "圣晖集成",
+      "issuanceScale": "55000.0000",
+      "releaseDate": "2026-11-19",
+      "roadShowDate": "2026-11-20",
+      "registrationDate": "2026-11-20",
+      "subscribeDate": "2026-11-23",
+      "winningDate": "2026-11-25",
+      "ipoDate": "2026-12-14"
+    }
+  ],
+  "winningRate": [],
+  "release": []
+}

@@ -100,6 +100,7 @@ pub(crate) fn parse_bse_page_with_meta(raw: &str, fetched: ChinaDateTime) -> Res
                 published_at: None,
                 exchange: Exchange::Beijing,
                 board: Board::Beijing,
+                security_kind: SecurityKind::Stock,
                 security_code: Some(code.clone()),
                 apply_code: Some(code),
                 legacy_code: text(item, "stockCode"),
@@ -123,6 +124,7 @@ pub(crate) fn parse_bse_page_with_meta(raw: &str, fetched: ChinaDateTime) -> Res
                     format!("https://www.bseinfo.net/newshare/listofissues_detail.html?id={id}")
                 }),
                 sessions: vec![],
+                bond_meta: None,
             })
         })
         .collect();

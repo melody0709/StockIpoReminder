@@ -90,8 +90,32 @@ pub fn detect_board(exchange: Exchange, code: Option<&str>, market: Option<&str>
     }
 }
 
-pub fn default_sessions(exchange: Exchange, settings: &AppSettings) -> Vec<SubscriptionSession> {
-    let (start, broker, funding, sensitive) = match exchange {
+/// 可转债代码前缀与股票代码不重叠，必须走专用识别：
+/// 沪市 110/111/113（主板）与 118（科创板）；深市 127/128（主板）与 123（创业板）。
+/// 不能复用 `detect_exchange`——它会把 110/113/118 误判成深市。
+pub fn detect_bond_exchange(code: Option<&str>) -> Exchange {
+    match code.and_then(|value| value.get(..3)) {
+        Some("110" | "111" | "113" | "118") => Exchange::Shanghai,
+        Some("123" | "127" | "128") => Exchange::Shenzhen,
+        _ => Exchange::Unknown,
+    }
+}
+
+pub fn detect_bond_board(exchange: Exchange, code: Option<&str>) -> Board {
+    match (exchange, code.and_then(|value| value.get(..3))) {
+        (Exchange::Shanghai, Some("118")) => Board::Star,
+        (Exchange::Shenzhen, Some("123")) => Board::ChiNext,
+        (Exchange::Shanghai | Exchange::Shenzhen, _) => Board::Main,
+        _ => Board::Unknown,
+    }
+}
+
+pub fn default_sessions(
+    exchange: Exchange,
+    kind: SecurityKind,
+    settings: &AppSettings,
+) -> Vec<SubscriptionSession> {
+    let (start, broker, mut funding, sensitive) = match exchange {
         Exchange::Shanghai => (
             time(9, 30),
             settings.shanghai_broker_accept_start,
@@ -112,6 +136,10 @@ pub fn default_sessions(exchange: Exchange, settings: &AppSettings) -> Vec<Subsc
         ),
         _ => (time(9, 30), time(9, 30), FundingMode::MarketValue, false),
     };
+    // 可转债是信用申购：无需市值、申购当日不缴款，不能套用股票资金语义。
+    if kind == SecurityKind::ConvertibleBond {
+        funding = FundingMode::CreditSubscription;
+    }
     vec![
         SubscriptionSession {
             session_number: 1,
@@ -140,7 +168,7 @@ pub fn default_sessions(exchange: Exchange, settings: &AppSettings) -> Vec<Subsc
 
 pub fn effective_cutoff(event: &IpoEvent, settings: &AppSettings) -> NaiveTime {
     let sessions = if event.sessions.is_empty() {
-        default_sessions(event.exchange, settings)
+        default_sessions(event.exchange, event.security_kind, settings)
     } else {
         event.sessions.clone()
     };
@@ -168,11 +196,12 @@ pub fn plan_reminders(
     if event.is_terminal()
         || event.status == IssueStatus::Postponed
         || !settings.exchange_enabled(event.exchange)
+        || !settings.security_kind_enabled(event.security_kind)
     {
         return vec![];
     }
     let mut sessions = if event.sessions.is_empty() {
-        default_sessions(event.exchange, settings)
+        default_sessions(event.exchange, event.security_kind, settings)
     } else {
         event.sessions.clone()
     };
@@ -238,11 +267,16 @@ pub fn plan_reminders(
     ) {
         if settings.post_apply_reminders_enabled {
             // These are prompts to check the broker, not inferred exchange deadlines.
-            if let Some(ballot_date) = event
-                .ballot_date
-                .filter(|value| *value >= date && *value >= today)
-            {
-                add(at(ballot_date, time(18, 0)), ReminderLevel::BallotCheck);
+            // 可转债的 ballot_date 与 payment_date 是同一天（T+2）；BallotCheck 排在当日 18:00，
+            // 已晚于缴款截止（日终前足额缴款），跳过，复用 PaymentMorning/FollowUp 即可。
+            let bond_same_day_payment = event.is_bond() && event.ballot_date == event.payment_date;
+            if !bond_same_day_payment {
+                if let Some(ballot_date) = event
+                    .ballot_date
+                    .filter(|value| *value >= date && *value >= today)
+                {
+                    add(at(ballot_date, time(18, 0)), ReminderLevel::BallotCheck);
+                }
             }
             if let Some(payment_date) = event
                 .payment_date
@@ -295,12 +329,13 @@ pub fn subscription_reminder_allowed_now(
         || event.is_terminal()
         || event.status == IssueStatus::Postponed
         || !settings.exchange_enabled(event.exchange)
+        || !settings.security_kind_enabled(event.security_kind)
     {
         return false;
     }
     let cutoff = effective_cutoff(event, settings);
     let sessions = if event.sessions.is_empty() {
-        default_sessions(event.exchange, settings)
+        default_sessions(event.exchange, event.security_kind, settings)
     } else {
         event.sessions.clone()
     };
@@ -336,6 +371,12 @@ pub fn reconcile_candidates(
         .collect();
     usable.sort_by_key(|candidate| (-candidate.priority, std::cmp::Reverse(candidate.fetched_at)));
     let first = *usable.first()?;
+    let security_kind = usable
+        .iter()
+        .find_map(|c| (c.security_kind != SecurityKind::Unknown).then_some(c.security_kind))
+        .or_else(|| existing.map(|e| e.security_kind))
+        .unwrap_or(SecurityKind::Stock);
+    let bond_meta = merge_bond_meta(&usable, existing.and_then(|e| e.bond_meta.as_ref()));
     let security_code = pick_text(&usable, |c| c.security_code.as_ref())
         .or_else(|| existing.map(|e| e.security_code.clone()))?;
     let id = format!("{}:{security_code}", exchange_name(first.exchange));
@@ -395,7 +436,7 @@ pub fn reconcile_candidates(
         .map(|c| c.sessions.clone())
         .or_else(|| existing.map(|e| e.sessions.clone()))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| default_sessions(first.exchange, settings));
+        .unwrap_or_else(|| default_sessions(first.exchange, security_kind, settings));
     let lifecycle = if matches!(status, IssueStatus::Suspended | IssueStatus::Terminated) {
         LifecycleStatus::SuspendedOrCancelled
     } else if apply_date.is_some_and(|d| d > now.date_naive()) {
@@ -420,6 +461,7 @@ pub fn reconcile_candidates(
             .iter()
             .find_map(|c| (c.board != Board::Unknown).then_some(c.board))
             .unwrap_or(Board::Unknown),
+        security_kind,
         security_code,
         apply_code,
         legacy_code: pick_text(&usable, |c| c.legacy_code.as_ref())
@@ -451,9 +493,57 @@ pub fn reconcile_candidates(
             .map(|e| e.manual_override_fields.clone())
             .unwrap_or_default(),
         sessions,
+        bond_meta,
         first_seen_at: existing.map(|e| e.first_seen_at).unwrap_or(now),
         updated_at: now,
     })
+}
+
+/// 债券展示字段按候选优先级逐字段合并；候选缺失的字段沿用已落库值，
+/// 避免来源切换（例如东财尚未收录时）详情页字段闪烁。
+fn merge_bond_meta(candidates: &[&Candidate], existing: Option<&BondMeta>) -> Option<BondMeta> {
+    let mut merged = BondMeta::default();
+    let mut found = false;
+    for candidate in candidates {
+        let Some(meta) = candidate.bond_meta.as_ref() else {
+            continue;
+        };
+        found = true;
+        if merged.issuance_scale.is_none() {
+            merged.issuance_scale = meta.issuance_scale;
+        }
+        if merged.conversion_price.is_none() {
+            merged.conversion_price = meta.conversion_price;
+        }
+        if merged.rating.is_none() {
+            merged.rating.clone_from(&meta.rating);
+        }
+        if merged.underlying_code.is_none() {
+            merged.underlying_code.clone_from(&meta.underlying_code);
+        }
+        if merged.underlying_name.is_none() {
+            merged.underlying_name.clone_from(&meta.underlying_name);
+        }
+    }
+    if let Some(previous) = existing {
+        found = true;
+        if merged.issuance_scale.is_none() {
+            merged.issuance_scale = previous.issuance_scale;
+        }
+        if merged.conversion_price.is_none() {
+            merged.conversion_price = previous.conversion_price;
+        }
+        if merged.rating.is_none() {
+            merged.rating.clone_from(&previous.rating);
+        }
+        if merged.underlying_code.is_none() {
+            merged.underlying_code.clone_from(&previous.underlying_code);
+        }
+        if merged.underlying_name.is_none() {
+            merged.underlying_name.clone_from(&previous.underlying_name);
+        }
+    }
+    found.then_some(merged)
 }
 
 /// 官方交易所/巨潮/北交所候选使用 200；聚合源使用 100。非人工
@@ -641,6 +731,7 @@ mod tests {
             id: "shanghai:601001".into(),
             exchange: Exchange::Shanghai,
             board: Board::Main,
+            security_kind: SecurityKind::Stock,
             security_code: "601001".into(),
             apply_code: Some("780001".into()),
             legacy_code: None,
@@ -662,6 +753,7 @@ mod tests {
             data_conflict: false,
             manual_override_fields: Vec::new(),
             sessions: Vec::new(),
+            bond_meta: None,
             first_seen_at: now,
             updated_at: now,
         }
@@ -922,6 +1014,7 @@ mod tests {
             published_at: None,
             exchange: Exchange::Shanghai,
             board: Board::Main,
+            security_kind: SecurityKind::Stock,
             security_code: Some("601001".into()),
             apply_code: Some("780001".into()),
             legacy_code: None,
@@ -938,6 +1031,7 @@ mod tests {
             status: IssueStatus::Active,
             announcement_url: None,
             sessions: Vec::new(),
+            bond_meta: None,
         };
         let mut second = base.clone();
         second.source = "b".into();
@@ -971,6 +1065,7 @@ mod tests {
             published_at: None,
             exchange: Exchange::Shanghai,
             board: Board::Main,
+            security_kind: SecurityKind::Stock,
             security_code: Some("601001".into()),
             apply_code: Some("780001".into()),
             legacy_code: None,
@@ -987,6 +1082,7 @@ mod tests {
             status: IssueStatus::Active,
             announcement_url: None,
             sessions: Vec::new(),
+            bond_meta: None,
         };
         let mut duplicate = first.clone();
         duplicate.priority = 90;
@@ -1025,6 +1121,7 @@ mod tests {
             published_at: None,
             exchange: Exchange::Shanghai,
             board: Board::Main,
+            security_kind: SecurityKind::Stock,
             security_code: Some("601001".into()),
             apply_code: Some("780001".into()),
             legacy_code: None,
@@ -1041,6 +1138,7 @@ mod tests {
             status: IssueStatus::Active,
             announcement_url: None,
             sessions: Vec::new(),
+            bond_meta: None,
         }
     }
 
@@ -1199,7 +1297,11 @@ mod tests {
         );
 
         let mut first_session = base.clone();
-        first_session.sessions = default_sessions(Exchange::Shanghai, &AppSettings::default());
+        first_session.sessions = default_sessions(
+            Exchange::Shanghai,
+            SecurityKind::Stock,
+            &AppSettings::default(),
+        );
         let mut changed_session = first_session.clone();
         changed_session.source = "other-source".into();
         changed_session.sessions[0].official_start = time(9, 15);
@@ -1211,5 +1313,166 @@ mod tests {
         )
         .unwrap();
         assert!(resolved.data_conflict);
+    }
+
+    #[test]
+    fn bond_identity_uses_bond_prefixes_instead_of_stock_prefixes() {
+        assert_eq!(detect_bond_exchange(Some("110001")), Exchange::Shanghai);
+        assert_eq!(detect_bond_exchange(Some("111027")), Exchange::Shanghai);
+        assert_eq!(detect_bond_exchange(Some("113712")), Exchange::Shanghai);
+        assert_eq!(detect_bond_exchange(Some("118001")), Exchange::Shanghai);
+        assert_eq!(detect_bond_exchange(Some("123291")), Exchange::Shenzhen);
+        assert_eq!(detect_bond_exchange(Some("127120")), Exchange::Shenzhen);
+        assert_eq!(detect_bond_exchange(Some("128001")), Exchange::Shenzhen);
+        // 可交换债与股票代码都必须在范围外。
+        assert_eq!(detect_bond_exchange(Some("132001")), Exchange::Unknown);
+        assert_eq!(detect_bond_exchange(Some("601001")), Exchange::Unknown);
+        assert_eq!(detect_bond_exchange(None), Exchange::Unknown);
+        assert_eq!(
+            detect_bond_board(Exchange::Shanghai, Some("118001")),
+            Board::Star
+        );
+        assert_eq!(
+            detect_bond_board(Exchange::Shanghai, Some("113712")),
+            Board::Main
+        );
+        assert_eq!(
+            detect_bond_board(Exchange::Shenzhen, Some("123291")),
+            Board::ChiNext
+        );
+        assert_eq!(
+            detect_bond_board(Exchange::Shenzhen, Some("127120")),
+            Board::Main
+        );
+        // 股票前缀推断会把沪市转债误判成深市，债券必须走专用识别。
+        assert_eq!(
+            detect_exchange(Some("113712"), None, false),
+            Exchange::Shenzhen
+        );
+    }
+
+    #[test]
+    fn bond_sessions_use_credit_subscription_funding() {
+        let settings = AppSettings::default();
+        let bond = default_sessions(Exchange::Shanghai, SecurityKind::ConvertibleBond, &settings);
+        assert_eq!(bond[0].funding_mode, FundingMode::CreditSubscription);
+        assert_eq!(bond[1].funding_mode, FundingMode::CreditSubscription);
+        // 沪市转债申购起点与股票一致（9:30），不改变时段语义。
+        assert_eq!(bond[0].official_start, time(9, 30));
+        let stock = default_sessions(Exchange::Shanghai, SecurityKind::Stock, &settings);
+        assert_eq!(stock[0].funding_mode, FundingMode::MarketValue);
+    }
+
+    #[test]
+    fn bond_reminders_are_gated_by_the_convertible_bond_switch() {
+        let date = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        let now = at(date, time(9, 35));
+        let mut bond = event(date);
+        bond.security_kind = SecurityKind::ConvertibleBond;
+        let mut settings = AppSettings::default();
+        assert!(!plan_reminders(&bond, &settings, now).is_empty());
+        assert!(subscription_reminder_allowed_now(&bond, &settings, now));
+        settings.convertible_bond_enabled = false;
+        assert!(plan_reminders(&bond, &settings, now).is_empty());
+        assert!(!subscription_reminder_allowed_now(&bond, &settings, now));
+    }
+
+    #[test]
+    fn bond_skips_ballot_check_when_it_falls_on_the_payment_day() {
+        // 可转债中签结果日即缴款日（T+2）：18:00 的 BallotCheck 已晚于缴款截止，
+        // 不得再排；08:30 / 14:00 的缴款提醒必须保留。
+        let apply_date = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        let payment_date = apply_date + Duration::days(2);
+        let mut bond = event(apply_date);
+        bond.security_kind = SecurityKind::ConvertibleBond;
+        bond.lifecycle_status = LifecycleStatus::Acknowledged;
+        bond.ballot_date = Some(payment_date);
+        bond.payment_date = Some(payment_date);
+        bond.listing_date = Some(apply_date + Duration::days(21));
+
+        let reminders = plan_reminders(&bond, &AppSettings::default(), at(apply_date, time(10, 0)));
+        assert!(
+            !reminders
+                .iter()
+                .any(|item| item.level == ReminderLevel::BallotCheck),
+            "债券不应在缴款日 18:00 再排 BallotCheck"
+        );
+        assert!(
+            reminders
+                .iter()
+                .any(|item| item.level == ReminderLevel::PaymentMorning)
+        );
+        assert!(
+            reminders
+                .iter()
+                .any(|item| item.level == ReminderLevel::PaymentFollowUp)
+        );
+
+        // 股票路径不变：中签日与缴款日不同天时仍要排 BallotCheck。
+        let mut stock = event(apply_date);
+        stock.lifecycle_status = LifecycleStatus::Acknowledged;
+        stock.ballot_date = Some(apply_date + Duration::days(1));
+        stock.payment_date = Some(apply_date + Duration::days(2));
+        let stock_reminders =
+            plan_reminders(&stock, &AppSettings::default(), at(apply_date, time(10, 0)));
+        assert!(
+            stock_reminders
+                .iter()
+                .any(|item| item.level == ReminderLevel::BallotCheck)
+        );
+    }
+
+    #[test]
+    fn reconcile_merges_bond_meta_field_wise_and_keeps_bond_semantics() {
+        let date = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        let now = at(date - Duration::days(1), time(8, 0));
+        let mut official = resolved_candidate_fixture(date, now);
+        official.source = "cninfo-bond".into();
+        official.priority = 200;
+        official.security_kind = SecurityKind::ConvertibleBond;
+        official.security_code = Some("113712".into());
+        official.apply_code = None;
+        official.lot_size = None;
+        official.required_market_value = None;
+        official.required_cash = None;
+        official.ballot_date = Some(NaiveDate::from_ymd_opt(2026, 11, 25).unwrap());
+        official.payment_date = official.ballot_date;
+        official.bond_meta = Some(BondMeta {
+            issuance_scale: Some(5.5),
+            conversion_price: Some(66.46),
+            ..BondMeta::default()
+        });
+        let mut aggregator = resolved_candidate_fixture(date, now);
+        aggregator.source = "eastmoney-bond".into();
+        aggregator.priority = 100;
+        aggregator.security_kind = SecurityKind::ConvertibleBond;
+        aggregator.security_code = Some("113712".into());
+        aggregator.apply_code = Some("754163".into());
+        aggregator.lot_size = None;
+        aggregator.required_market_value = None;
+        aggregator.required_cash = None;
+        aggregator.ballot_date = official.ballot_date;
+        aggregator.payment_date = official.payment_date;
+        aggregator.bond_meta = Some(BondMeta {
+            rating: Some("AA-".into()),
+            underlying_code: Some("603163".into()),
+            ..BondMeta::default()
+        });
+
+        let resolved =
+            reconcile_candidates(&[official, aggregator], None, &AppSettings::default(), now)
+                .unwrap();
+        assert!(resolved.is_bond());
+        assert_eq!(resolved.apply_code.as_deref(), Some("754163"));
+        let meta = resolved.bond_meta.as_ref().unwrap();
+        assert_eq!(meta.issuance_scale, Some(5.5));
+        assert_eq!(meta.conversion_price, Some(66.46));
+        assert_eq!(meta.rating.as_deref(), Some("AA-"));
+        assert_eq!(meta.underlying_code.as_deref(), Some("603163"));
+        // 债券时段必须是信用申购，不能套用市值申购语义。
+        assert_eq!(
+            resolved.sessions[0].funding_mode,
+            FundingMode::CreditSubscription
+        );
     }
 }

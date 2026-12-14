@@ -1,6 +1,7 @@
 use super::*;
 
 impl Database {
+    #[cfg(test)]
     pub fn save_source_run(
         &self,
         source: &str,
@@ -53,6 +54,9 @@ impl Database {
             "INSERT INTO source_health(source,last_attempt_at,last_success_at,last_record_count,schema_fingerprint,consecutive_failures,health_state,last_error) VALUES(?1,?2,CASE WHEN ?3<>3 THEN ?2 END,?4,?5,CASE WHEN ?3=3 THEN 1 ELSE 0 END,?3,?6) ON CONFLICT(source) DO UPDATE SET last_attempt_at=excluded.last_attempt_at,last_success_at=CASE WHEN excluded.health_state<>3 THEN excluded.last_attempt_at ELSE source_health.last_success_at END,last_record_count=excluded.last_record_count,schema_fingerprint=COALESCE(excluded.schema_fingerprint,source_health.schema_fingerprint),consecutive_failures=CASE WHEN excluded.health_state=3 THEN source_health.consecutive_failures+1 ELSE 0 END,health_state=excluded.health_state,last_error=excluded.last_error",
             params![source, format_dt(now), state as i32, count as i64, schema, limited_error],
         )?;
+        let retry_after = retry_after
+            .filter(|value| *value > now)
+            .map(|value| value.min(now + chrono::Duration::hours(24)));
         let next_attempt = if state == HealthState::Failed {
             let failures: i32 = transaction
                 .query_row(
@@ -63,15 +67,21 @@ impl Database {
                 .optional()?
                 .unwrap_or(0)
                 + 1;
-            let retry_after = retry_after
-                .filter(|value| *value > now)
-                .map(|value| value.min(now + chrono::Duration::hours(24)));
             let next =
                 retry_after.unwrap_or_else(|| now + source_backoff_delay(source, failures, now));
             let next_probe = source_probe_time(now, next);
             transaction.execute(
                 "INSERT INTO source_backoff(source,failure_count,next_attempt_at,last_failure_at,last_error,next_probe_at) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(source) DO UPDATE SET failure_count=excluded.failure_count,next_attempt_at=excluded.next_attempt_at,last_failure_at=excluded.last_failure_at,last_error=excluded.last_error,next_probe_at=excluded.next_probe_at",
                 params![source, failures, format_dt(next), format_dt(now), limited_error, format_dt(next_probe)],
+            )?;
+            Some(next)
+        } else if let Some(next) = retry_after {
+            // 部分结果可用于缓存，但服务器要求等待时仍须持久化退避；
+            // Warning 是可用降级，不累计连续失败次数。
+            let next_probe = source_probe_time(now, next);
+            transaction.execute(
+                "INSERT INTO source_backoff(source,failure_count,next_attempt_at,last_success_at,last_failure_at,last_error,next_probe_at) VALUES(?1,0,?3,?2,NULL,?4,?5) ON CONFLICT(source) DO UPDATE SET failure_count=0,next_attempt_at=excluded.next_attempt_at,last_success_at=excluded.last_success_at,last_failure_at=NULL,last_error=excluded.last_error,next_probe_at=excluded.next_probe_at",
+                params![source, format_dt(now), format_dt(next), limited_error, format_dt(next_probe)],
             )?;
             Some(next)
         } else {

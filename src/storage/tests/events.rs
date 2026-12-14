@@ -136,6 +136,7 @@ fn unchanged_field_sources_preserve_the_original_fetch_timestamp() {
         published_at: Some(now - chrono::Duration::minutes(1)),
         exchange: event.exchange,
         board: event.board,
+        security_kind: event.security_kind,
         security_code: Some(event.security_code.clone()),
         apply_code: event.apply_code.clone(),
         legacy_code: event.legacy_code.clone(),
@@ -152,6 +153,7 @@ fn unchanged_field_sources_preserve_the_original_fetch_timestamp() {
         status: event.status,
         announcement_url: event.announcement_url.clone(),
         sessions: event.sessions.clone(),
+        bond_meta: event.bond_meta.clone(),
     };
     test.database
         .replace_field_sources(&event.id, std::slice::from_ref(&candidate))
@@ -255,4 +257,43 @@ fn noncritical_change_is_silent_without_version_bump() {
         )
         .unwrap();
     assert_eq!(count, 0);
+}
+
+#[test]
+fn bond_event_round_trips_security_kind_and_bond_meta() {
+    let test = TestDatabase::new();
+    let mut input = test.event();
+    input.id = "shanghai:113712".into();
+    input.security_code = "113712".into();
+    input.apply_code = Some("754163".into());
+    input.security_kind = SecurityKind::ConvertibleBond;
+    input.lot_size = None;
+    input.required_market_value = None;
+    input.bond_meta = Some(BondMeta {
+        issuance_scale: Some(5.5),
+        conversion_price: Some(66.46),
+        rating: Some("AA-".into()),
+        underlying_code: Some("603163".into()),
+        underlying_name: Some("圣晖集成".into()),
+    });
+    let saved = test.database.upsert_event(input).unwrap();
+    assert!(saved.is_bond());
+
+    let loaded = test.database.event(&saved.id).unwrap().unwrap();
+    assert_eq!(loaded.security_kind, SecurityKind::ConvertibleBond);
+    assert_eq!(loaded.bond_meta, saved.bond_meta);
+
+    // 展示字段缺失时必须沿用已落库值，避免来源切换时详情页字段闪烁。
+    let mut partial = loaded.clone();
+    partial.bond_meta = None;
+    partial.updated_at = now_china();
+    let saved = test.database.upsert_event(partial).unwrap();
+    assert_eq!(
+        saved
+            .bond_meta
+            .as_ref()
+            .and_then(|meta| meta.rating.clone()),
+        Some("AA-".to_owned())
+    );
+    assert_eq!(saved.event_version, loaded.event_version);
 }

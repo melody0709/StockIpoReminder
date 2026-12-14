@@ -1,4 +1,5 @@
 use super::*;
+use chrono::Datelike;
 use std::{fs, path::Path};
 
 #[test]
@@ -68,6 +69,324 @@ fn parses_all_collector_fixtures() {
     let (page0, _) = parse_bse_page(&fixture("bse-page0-20260824.jsonp"), fetched).unwrap();
     let (page1, _) = parse_bse_page(&fixture("bse-page1-20260824.jsonp"), fetched).unwrap();
     assert!(!page0.is_empty() || !page1.is_empty());
+}
+
+#[test]
+fn parses_convertible_bond_fixtures_with_bond_identity_and_window_scope() {
+    let fetched = crate::core::at(
+        NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+        crate::model::time(12, 0),
+    );
+    let today = fetched.date_naive();
+    let (candidates, detail_count) = parse_cninfo_bond_list(
+        &fixture("cninfo-bond-list-20261210.json"),
+        fetched,
+        bond_window(today),
+    )
+    .unwrap();
+    // 样本 3 条，其中佐力转债申购日超出「近 30 天」窗口，只保留窗口内的 2 条。
+    assert_eq!(detail_count, 2);
+    assert_eq!(candidates.len(), 2);
+    let bond = candidates
+        .iter()
+        .find(|candidate| candidate.security_code.as_deref() == Some("113712"))
+        .unwrap();
+    assert_eq!(bond.exchange, Exchange::Shanghai);
+    assert_eq!(bond.board, Board::Main);
+    assert_eq!(bond.security_kind, SecurityKind::ConvertibleBond);
+    assert_eq!(
+        bond.apply_date,
+        Some(NaiveDate::from_ymd_opt(2026, 11, 23).unwrap())
+    );
+    // 可转债中签结果日即缴款日（T+2），不得按股票 T+3 推断。
+    assert_eq!(
+        bond.payment_date,
+        Some(NaiveDate::from_ymd_opt(2026, 11, 25).unwrap())
+    );
+    assert_eq!(bond.ballot_date, bond.payment_date);
+    assert_eq!(
+        bond.listing_date,
+        Some(NaiveDate::from_ymd_opt(2026, 12, 14).unwrap())
+    );
+    assert_eq!(bond.issue_price, Some(100.0));
+    assert_eq!(bond.lot_size, None);
+    assert!(bond.required_market_value.is_none());
+    assert!(bond.required_cash.is_none());
+    let meta = bond.bond_meta.as_ref().unwrap();
+    // 巨潮发行规模单位是万元，必须换算成亿元才能与东财对齐。
+    assert_eq!(meta.issuance_scale, Some(5.5));
+    assert_eq!(meta.conversion_price, Some(66.46));
+    assert_eq!(meta.underlying_code.as_deref(), Some("603163"));
+    assert_eq!(meta.underlying_name.as_deref(), Some("圣晖集成"));
+
+    let (event_candidates, event_details) =
+        parse_cninfo_bond_event(&fixture("cninfo-bond-event-20261210.json"), fetched).unwrap();
+    assert_eq!(event_details, 1);
+    assert_eq!(event_candidates.len(), 1);
+    assert_eq!(event_candidates[0].security_code.as_deref(), Some("113712"));
+    assert_eq!(event_candidates[0].apply_date, bond.apply_date);
+
+    let eastmoney =
+        parse_eastmoney_bond(&fixture("eastmoney-bond-20261210.json"), fetched).unwrap();
+    assert_eq!(eastmoney.len(), 2);
+    let bond = eastmoney
+        .iter()
+        .find(|candidate| candidate.security_code.as_deref() == Some("113712"))
+        .unwrap();
+    assert_eq!(bond.apply_code.as_deref(), Some("754163"));
+    assert_eq!(bond.max_apply_quantity, Some(1000));
+    assert_eq!(bond.payment_date, bond.ballot_date);
+    assert_eq!(
+        bond.ballot_date,
+        Some(NaiveDate::from_ymd_opt(2026, 11, 25).unwrap())
+    );
+    assert_eq!(
+        bond.bond_meta.as_ref().unwrap().rating.as_deref(),
+        Some("AA-")
+    );
+}
+
+#[test]
+fn bond_queries_are_bounded_to_the_announcement_window() {
+    let today = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+    assert_eq!(
+        bond_window(today),
+        (
+            NaiveDate::from_ymd_opt(2026, 11, 10).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 12, 24).unwrap()
+        )
+    );
+    let url = url::Url::parse(&eastmoney_bond_url(today, 2).unwrap()).unwrap();
+    let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(
+        params.get("filter").map(String::as_str),
+        Some("(PUBLIC_START_DATE>='2026-11-10')(PUBLIC_START_DATE<='2026-12-24')")
+    );
+    assert_eq!(
+        params.get("reportName").map(String::as_str),
+        Some("RPT_BOND_CB_LIST")
+    );
+    assert_eq!(params.get("pageNumber").map(String::as_str), Some("2"));
+    // 申购日只落在交易日：按日扫描必须跳过周末，且必须包含今天。
+    let dates = bond_event_scan_dates(today);
+    assert!(dates.contains(&today));
+    assert!(
+        dates
+            .iter()
+            .all(|date| date.weekday().number_from_monday() < 6)
+    );
+}
+
+#[test]
+fn cninfo_bond_list_and_event_merge_per_code() {
+    let fetched = crate::core::at(
+        NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+        crate::model::time(12, 0),
+    );
+    let list_item = bond_candidate(
+        "cninfo-bond",
+        200,
+        fetched,
+        "113712".into(),
+        "圣晖转债".into(),
+        None,
+        Some(NaiveDate::from_ymd_opt(2026, 11, 23).unwrap()),
+        Some(NaiveDate::from_ymd_opt(2026, 11, 25).unwrap()),
+        Some(NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()),
+        Some(100.0),
+        None,
+        Some(BondMeta {
+            issuance_scale: Some(5.5),
+            conversion_price: Some(66.46),
+            ..BondMeta::default()
+        }),
+    )
+    .unwrap();
+    let event_item = bond_candidate(
+        "cninfo-bond",
+        200,
+        fetched,
+        "113712".into(),
+        "圣晖转债".into(),
+        Some("754163".into()),
+        Some(NaiveDate::from_ymd_opt(2026, 11, 23).unwrap()),
+        Some(NaiveDate::from_ymd_opt(2026, 11, 25).unwrap()),
+        Some(NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()),
+        None,
+        None,
+        Some(BondMeta {
+            issuance_scale: Some(99.0),
+            conversion_price: Some(1.0),
+            rating: Some("AA-".into()),
+            underlying_code: Some("603163".into()),
+            underlying_name: Some("圣晖集成".into()),
+        }),
+    )
+    .unwrap();
+
+    // 同一来源的两个视角必须合并成一条，否则 reconcile 会把字段差异判成数据冲突。
+    let merged = merge_by_code(vec![list_item.clone()], vec![event_item.clone()]);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].apply_code.as_deref(), Some("754163"));
+    assert_eq!(merged[0].issue_price, Some(100.0));
+    let meta = merged[0].bond_meta.as_ref().unwrap();
+    assert_eq!(meta.issuance_scale, Some(5.5));
+    assert_eq!(meta.conversion_price, Some(66.46));
+    assert_eq!(meta.rating.as_deref(), Some("AA-"));
+    assert_eq!(meta.underlying_code.as_deref(), Some("603163"));
+    assert_eq!(meta.underlying_name.as_deref(), Some("圣晖集成"));
+
+    // 反向覆盖其余组合：前两项从 None 补齐，后三项保留 primary 的已有值。
+    let mut reverse_primary = list_item.clone();
+    reverse_primary.bond_meta = Some(BondMeta {
+        rating: Some("AAA".into()),
+        underlying_code: Some("600000".into()),
+        underlying_name: Some("列表正股".into()),
+        ..BondMeta::default()
+    });
+    let reversed = merge_by_code(vec![reverse_primary], vec![event_item]);
+    let meta = reversed[0].bond_meta.as_ref().unwrap();
+    assert_eq!(meta.issuance_scale, Some(99.0));
+    assert_eq!(meta.conversion_price, Some(1.0));
+    assert_eq!(meta.rating.as_deref(), Some("AAA"));
+    assert_eq!(meta.underlying_code.as_deref(), Some("600000"));
+    assert_eq!(meta.underlying_name.as_deref(), Some("列表正股"));
+
+    // 事件接口独有的债券不能被丢弃。
+    let mut only_event = list_item.clone();
+    only_event.security_code = Some("111027".into());
+    let merged = merge_by_code(vec![list_item], vec![only_event]);
+    assert_eq!(merged.len(), 2);
+}
+
+#[test]
+fn cninfo_bond_event_failures_keep_candidates_and_retry_after() {
+    let today = now_china().date_naive();
+    let retry_after = now_china() + chrono::Duration::minutes(12);
+    let list_raw = serde_json::json!([{
+        "bondCode": "113712",
+        "bondName": "列表转债",
+        "subscribeDate": today
+    }])
+    .to_string();
+    let event_raw = serde_json::json!({
+        "subscribe": [{
+            "secCode": "111027",
+            "secName": "事件转债",
+            "subscribeDate": today
+        }]
+    })
+    .to_string();
+    let mut event_page = 0usize;
+    let output = collect_cninfo_bond_with(&|| false, |url| {
+        if url == CNINFO_BOND_LIST_URL {
+            return Ok(list_raw.clone());
+        }
+        event_page += 1;
+        match event_page {
+            1 => Err(HttpStatusError {
+                status: 429,
+                host: "www.cninfo.com.cn".into(),
+                retry_after: Some(retry_after),
+            }
+            .into()),
+            2 => Ok("not-json".into()),
+            3 => Ok(event_raw.clone()),
+            _ => Ok(serde_json::json!({"subscribe": []}).to_string()),
+        }
+    })
+    .unwrap();
+
+    assert_eq!(output.candidates.len(), 2);
+    assert!(
+        output
+            .candidates
+            .iter()
+            .any(|candidate| candidate.security_code.as_deref() == Some("113712"))
+    );
+    assert!(
+        output
+            .candidates
+            .iter()
+            .any(|candidate| candidate.security_code.as_deref() == Some("111027"))
+    );
+    assert_eq!(output.audit.state(), HealthState::Warning);
+    assert_eq!(output.audit.issues.len(), 2);
+    assert!(
+        output
+            .audit
+            .issues
+            .iter()
+            .any(|issue| issue.contains("请求失败"))
+    );
+    assert!(
+        output
+            .audit
+            .issues
+            .iter()
+            .any(|issue| issue.contains("解析失败"))
+    );
+    assert_eq!(output.retry_after, Some(retry_after));
+}
+
+#[test]
+fn bond_rows_without_apply_date_are_rejected_and_audited() {
+    let fetched = crate::core::at(
+        NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+        crate::model::time(12, 0),
+    );
+    let event_raw =
+        r#"{"subscribe":[{"secCode":"113999","secName":"测试转债","subscribeDate":null}]}"#;
+    let (event_candidates, event_details) = parse_cninfo_bond_event(event_raw, fetched).unwrap();
+    assert!(event_candidates.is_empty());
+    let event_audit = collector_audit(None, event_details, event_candidates.len());
+    assert_eq!(event_audit.detail_count, 1);
+    assert_eq!(event_audit.accepted_count, 0);
+    assert_eq!(event_audit.state(), HealthState::Warning);
+
+    let eastmoney_raw = r#"{"success":true,"result":{"count":1,"pages":1,"data":[{"SECURITY_CODE":"113999","SECURITY_NAME_ABBR":"测试转债","PUBLIC_START_DATE":null}]}}"#;
+    let eastmoney_candidates = parse_eastmoney_bond(eastmoney_raw, fetched).unwrap();
+    assert!(eastmoney_candidates.is_empty());
+    let (declared_count, detail_count, _) = eastmoney_page_counts(eastmoney_raw).unwrap();
+    let eastmoney_audit = collector_audit(declared_count, detail_count, eastmoney_candidates.len());
+    assert_eq!(eastmoney_audit.detail_count, 1);
+    assert_eq!(eastmoney_audit.accepted_count, 0);
+    assert_eq!(eastmoney_audit.state(), HealthState::Warning);
+}
+
+#[test]
+fn cninfo_bond_merge_keeps_audit_healthy_and_still_flags_rejected_rows() {
+    // 同一只债券同时出现在列表与事件里：按代码合并后审计不能误报覆盖不完整。
+    let detail_count = audited_detail_count(2, 2, 1);
+    assert_eq!(detail_count, 1);
+    let audit = collector_audit(None, detail_count, 1);
+    assert!(
+        audit.issues.is_empty(),
+        "unexpected issues: {:?}",
+        audit.issues
+    );
+    assert_eq!(audit.state(), HealthState::Healthy);
+
+    // 真正被拒的行（范围内但缺名称等）仍要让审计告警。
+    let audit = collector_audit(None, audited_detail_count(3, 2, 1), 1);
+    assert_eq!(audit.detail_count, 2);
+    assert_eq!(audit.accepted_count, 1);
+    assert_eq!(audit.state(), HealthState::Warning);
+}
+
+#[test]
+fn non_convertible_bond_prefixes_stay_out_of_scope() {
+    let fetched = crate::core::at(
+        NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+        crate::model::time(12, 0),
+    );
+    let raw = r#"[{"bondCode":"132001","bondName":"测试可交换债","subscribeDate":"2026-12-09","winningDate":"2026-12-11","ipoDate":"2026-12-25"},{"bondCode":"113999","bondName":"测试转债","subscribeDate":"2026-12-09","winningDate":"2026-12-11","ipoDate":"2026-12-25"}]"#;
+    let (candidates, detail_count) =
+        parse_cninfo_bond_list(raw, fetched, bond_window(fetched.date_naive())).unwrap();
+    // 可交换债属于明确排除范围：不计入明细，也不产生候选。
+    assert_eq!(detail_count, 1);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].security_code.as_deref(), Some("113999"));
 }
 
 #[test]
@@ -259,6 +578,8 @@ fn low_frequency_probe_targets_are_allowlisted_and_source_specific() {
         "sse",
         "cninfo",
         "bse",
+        "cninfo-bond",
+        "eastmoney-bond",
         "sse-announcement",
         "cninfo-announcement",
         "bse-announcement",

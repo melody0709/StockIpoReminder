@@ -40,6 +40,62 @@ fn parses_provider_fixtures() {
 }
 
 #[test]
+fn bond_announcements_are_matched_by_underlying_code_and_filtered_to_issuance_titles() {
+    assert!(is_relevant_bond(
+        "圣晖集成向不特定对象发行可转换公司债券发行公告"
+    ));
+    assert!(is_relevant_bond(
+        "圣晖集成向不特定对象发行可转换公司债券网上中签结果公告"
+    ));
+    assert!(!is_relevant_bond("圣晖集成关于为子公司提供担保的进展公告"));
+    assert!(!is_relevant_bond("圣晖集成2026年第二次临时股东会决议公告"));
+    assert!(!is_relevant_bond(
+        "圣晖集成向不特定对象发行可转换公司债券网上路演公告"
+    ));
+    assert!(!is_relevant_bond(
+        "圣晖系统集成集团股份有限公司2026年向不特定对象发行可转换公司债券信用评级报告"
+    ));
+
+    // 可转债公告在巨潮归档在正股代码下，必须同时接受转债代码、申购代码与正股代码。
+    let codes = vec![
+        "113712".to_owned(),
+        "754163".to_owned(),
+        "603163".to_owned(),
+    ];
+    let page = parse_cninfo_reference_page(
+        &fixture("cninfo-bond-113712-20261210.json"),
+        &IdentityFilter::Bond(&codes),
+        "cninfo-announcement",
+    )
+    .unwrap();
+    let titles = page
+        .references
+        .iter()
+        .map(|reference| reference.title.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(titles.len(), 3, "unexpected titles: {titles:?}");
+    assert!(titles.iter().any(|title| title.contains("发行公告")));
+    assert!(
+        titles
+            .iter()
+            .any(|title| title.contains("网上中签结果公告"))
+    );
+    assert!(
+        titles
+            .iter()
+            .any(|title| title.contains("网上中签率及优先配售结果公告"))
+    );
+    // 股票身份过滤不能误收按正股代码归档的债券公告。
+    let stock_page = parse_cninfo_reference_page_for_event(
+        &fixture("cninfo-bond-113712-20261210.json"),
+        Some("113712"),
+        "cninfo-announcement",
+    )
+    .unwrap();
+    assert!(stock_page.references.is_empty());
+}
+
+#[test]
 fn prioritizes_primary_announcements_and_excludes_adviser_documents() {
     assert!(is_relevant("测试股份首次公开发行股票并上市发行公告"));
     assert!(!is_relevant(
@@ -146,6 +202,7 @@ fn metadata_documents_never_claim_a_local_pdf_or_parsed_fields() {
         id: "shanghai:601001".into(),
         exchange: Exchange::Shanghai,
         board: Board::Main,
+        security_kind: SecurityKind::Stock,
         security_code: "601001".into(),
         apply_code: Some("780001".into()),
         legacy_code: None,
@@ -167,6 +224,7 @@ fn metadata_documents_never_claim_a_local_pdf_or_parsed_fields() {
         data_conflict: false,
         manual_override_fields: Vec::new(),
         sessions: Vec::new(),
+        bond_meta: None,
         first_seen_at: now,
         updated_at: now,
     };

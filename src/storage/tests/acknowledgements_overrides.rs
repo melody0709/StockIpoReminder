@@ -395,6 +395,7 @@ fn detail_evidence_and_manual_override_lifecycle_roundtrip() {
         published_at: Some(now),
         exchange: Exchange::Shanghai,
         board: Board::Main,
+        security_kind: SecurityKind::Stock,
         security_code: Some("601001".into()),
         apply_code: Some("780001".into()),
         legacy_code: None,
@@ -411,6 +412,7 @@ fn detail_evidence_and_manual_override_lifecycle_roundtrip() {
         status: IssueStatus::Active,
         announcement_url: Some("https://example.com/announcement.pdf".into()),
         sessions: Vec::new(),
+        bond_meta: None,
     };
     test.database
         .replace_field_sources(&event.id, &[candidate])

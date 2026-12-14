@@ -38,6 +38,7 @@ impl TestDatabase {
             id: "shanghai:601001".into(),
             exchange: Exchange::Shanghai,
             board: Board::Main,
+            security_kind: SecurityKind::Stock,
             security_code: "601001".into(),
             apply_code: Some("780001".into()),
             legacy_code: None,
@@ -59,6 +60,7 @@ impl TestDatabase {
             data_conflict: false,
             manual_override_fields: Vec::new(),
             sessions: Vec::new(),
+            bond_meta: None,
             first_seen_at: now,
             updated_at: now,
         }

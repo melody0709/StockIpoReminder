@@ -63,13 +63,30 @@ pub(crate) fn refresh_ui(ui: &MainWindow, runtime: &RuntimeHandle) -> bool {
     let filter_text = ui.get_task_filter_text().to_string();
     let market_filter = ui.get_task_market_filter_index();
     let status_filter = ui.get_task_status_filter_index();
+    let kind_filter = ui.get_task_kind_filter_index();
     let visible_today = today
         .iter()
-        .filter(|event| task_matches_filter(event, &filter_text, market_filter, status_filter))
+        .filter(|event| {
+            task_matches_filter(
+                event,
+                &filter_text,
+                market_filter,
+                status_filter,
+                kind_filter,
+            )
+        })
         .collect::<Vec<_>>();
     let visible_future = future
         .iter()
-        .filter(|event| task_matches_filter(event, &filter_text, market_filter, status_filter))
+        .filter(|event| {
+            task_matches_filter(
+                event,
+                &filter_text,
+                market_filter,
+                status_filter,
+                kind_filter,
+            )
+        })
         .collect::<Vec<_>>();
     ui.set_today_count(today.len() as i32);
     ui.set_today_visible_count(visible_today.len() as i32);
@@ -151,11 +168,17 @@ pub(crate) fn task_matches_filter(
     text: &str,
     market_filter: i32,
     status_filter: i32,
+    kind_filter: i32,
 ) -> bool {
     let market_matches = match market_filter {
         1 => event.exchange == Exchange::Shanghai,
         2 => event.exchange == Exchange::Shenzhen,
         3 => event.exchange == Exchange::Beijing,
+        _ => true,
+    };
+    let kind_matches = match kind_filter {
+        1 => !event.is_bond(),
+        2 => event.is_bond(),
         _ => true,
     };
     let status_matches = match status_filter {
@@ -164,7 +187,7 @@ pub(crate) fn task_matches_filter(
         3 => event_needs_review(event),
         _ => true,
     };
-    if !market_matches || !status_matches {
+    if !market_matches || !kind_matches || !status_matches {
         return false;
     }
     let needle = text.trim().to_lowercase();
@@ -185,18 +208,41 @@ pub(crate) fn task_matches_filter(
 
 pub(crate) fn task_row(event: &IpoEvent, settings: &AppSettings) -> TaskRow {
     let cutoff = crate::core::effective_cutoff(event, settings);
+    let bond = event.is_bond();
     let price = event
         .issue_price
-        .map(|value| format!("{value:.2} 元"))
-        .unwrap_or_else(|| "价格待公布".into());
+        .map(|value| {
+            if bond {
+                format!("面值 {value:.2} 元")
+            } else {
+                format!("{value:.2} 元")
+            }
+        })
+        .unwrap_or_else(|| {
+            if bond {
+                "面值待公布".into()
+            } else {
+                "价格待公布".into()
+            }
+        });
     let max = event
         .max_apply_quantity
-        .map(|value| format!("上限 {value} 股"))
+        .map(|value| {
+            if bond {
+                format!("上限 {value} 手")
+            } else {
+                format!("上限 {value} 股")
+            }
+        })
         .unwrap_or_else(|| "上限待公布".into());
-    let lot = event
-        .lot_size
-        .map(|value| format!("单位 {value} 股"))
-        .unwrap_or_else(|| "单位待公布".into());
+    let lot = if bond {
+        "每手 1000 元".to_owned()
+    } else {
+        event
+            .lot_size
+            .map(|value| format!("单位 {value} 股"))
+            .unwrap_or_else(|| "单位待公布".into())
+    };
     let session = if event.sessions.is_empty() {
         default_session_text(event.exchange).to_owned()
     } else {
@@ -214,6 +260,10 @@ pub(crate) fn task_row(event: &IpoEvent, settings: &AppSettings) -> TaskRow {
             .join("；")
     };
     let mut warnings = Vec::new();
+    if bond {
+        warnings
+            .push("信用申购：无需市值，申购当日不缴款；中签后须在 T+2 日终前足额缴款。".to_owned());
+    }
     if event.exchange == Exchange::Beijing {
         warnings.push(
             "北交所通常需全额缴付申购资金；不足 100 股余股顺序可能受提交时间影响。".to_owned(),
@@ -238,8 +288,9 @@ pub(crate) fn task_row(event: &IpoEvent, settings: &AppSettings) -> TaskRow {
         event_version: event.event_version,
         name: event.name.clone().into(),
         market_and_codes: format!(
-            "{} · 股票 {} · 申购 {}",
+            "{} · {} {} · 申购 {}",
             market_name(event.exchange, event.board),
+            if bond { "新债" } else { "股票" },
             event.security_code,
             event.apply_code.as_deref().unwrap_or("待核验")
         )
@@ -252,6 +303,12 @@ pub(crate) fn task_row(event: &IpoEvent, settings: &AppSettings) -> TaskRow {
                 .unwrap_or_else(|| "待公告确认".into()),
             cutoff.format("%H:%M")
         )
+        .into(),
+        numbers_label: if bond {
+            "面值 / 上限 / 每手"
+        } else {
+            "发行价 / 上限 / 单位"
+        }
         .into(),
         numbers: format!("{price} · {max} · {lot}").into(),
         session: session.into(),

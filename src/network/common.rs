@@ -51,6 +51,7 @@ pub(crate) fn output_with_counts(
         schema,
         candidates,
         audit,
+        retry_after: None,
     }
 }
 

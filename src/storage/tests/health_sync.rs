@@ -49,6 +49,46 @@ fn retry_after_takes_priority_and_local_backoff_has_bounded_jitter() {
 }
 
 #[test]
+fn warning_retry_after_persists_without_counting_a_source_failure() {
+    let test = TestDatabase::new();
+    let now = now_china();
+    let retry_after = now + chrono::Duration::minutes(12);
+    let next = test
+        .database
+        .save_source_run_with_retry_after(
+            "warning-retry-after-fixture",
+            now,
+            HealthState::Warning,
+            1,
+            None,
+            None,
+            None,
+            Some("partial event failure"),
+            Some(retry_after),
+        )
+        .unwrap();
+    assert_eq!(next, Some(retry_after));
+    assert!(
+        !test
+            .database
+            .source_can_attempt("warning-retry-after-fixture", now)
+            .unwrap()
+            .0
+    );
+
+    let connection = test.database.open().unwrap();
+    let (failure_count, next_attempt_at): (i64, String) = connection
+        .query_row(
+            "SELECT failure_count,next_attempt_at FROM source_backoff WHERE source='warning-retry-after-fixture'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(failure_count, 0);
+    assert_eq!(next_attempt_at, format_dt(retry_after));
+}
+
+#[test]
 fn backoff_health_probe_is_persistent_rate_limited_and_keeps_api_backoff() {
     let test = TestDatabase::new();
     let now = now_china();

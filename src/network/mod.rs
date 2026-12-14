@@ -36,6 +36,7 @@ pub struct CollectorOutput {
     pub schema: String,
     pub candidates: Vec<Candidate>,
     pub audit: CollectorAudit,
+    pub retry_after: Option<ChinaDateTime>,
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +92,7 @@ impl fmt::Display for HttpStatusError {
 
 impl std::error::Error for HttpStatusError {}
 
+mod bond;
 mod bse;
 mod client;
 mod cninfo;
@@ -99,7 +101,7 @@ mod eastmoney;
 mod sse;
 
 #[allow(unused_imports)]
-pub(crate) use {bse::*, client::*, cninfo::*, common::*, eastmoney::*, sse::*};
+pub(crate) use {bond::*, bse::*, client::*, cninfo::*, common::*, eastmoney::*, sse::*};
 
 #[cfg(test)]
 mod tests;

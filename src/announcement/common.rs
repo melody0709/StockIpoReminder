@@ -138,6 +138,50 @@ pub(crate) fn is_relevant(title: &str) -> bool {
         && !excluded.iter().any(|keyword| title.contains(keyword))
 }
 
+/// 可转债公告按正股代码归档在巨潮，标题里必须同时出现债券标识与发行相关关键词，
+/// 否则会把正股的股东会、担保等无关公告一并收进来。
+pub(crate) fn is_relevant_bond(title: &str) -> bool {
+    let is_bond = ["可转换公司债券", "可转债", "转债"]
+        .iter()
+        .any(|keyword| title.contains(keyword));
+    let required = [
+        "发行公告",
+        "发行提示性公告",
+        "发行结果",
+        "上市公告",
+        "网上发行",
+        "申购",
+        "中签",
+    ];
+    let excluded = [
+        "法律意见",
+        "核查报告",
+        "保荐书",
+        "审计报告",
+        "财务报表",
+        "股东会",
+        "担保",
+        "募集资金专户",
+        "评级报告",
+    ];
+    is_bond
+        && required.iter().any(|keyword| title.contains(keyword))
+        && !excluded.iter().any(|keyword| title.contains(keyword))
+}
+
+pub(crate) fn bond_announcement_type(title: &str) -> String {
+    if title.contains("上市公告") {
+        "上市公告书"
+    } else if title.contains("发行结果") {
+        "发行结果公告"
+    } else if title.contains("中签") {
+        "中签结果公告"
+    } else {
+        "发行公告"
+    }
+    .to_owned()
+}
+
 pub(crate) fn announcement_type(title: &str) -> String {
     if title.contains("发行结果") {
         "发行结果公告"

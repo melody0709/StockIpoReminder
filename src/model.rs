@@ -52,7 +52,8 @@ numeric_enum!(Board { Unknown = 0, Main = 1, Star = 2, ChiNext = 3, Beijing = 4 
 numeric_enum!(IssueStatus { Unknown = 0, Upcoming = 1, Active = 2, Postponed = 3, Suspended = 4, Terminated = 5, Completed = 6 });
 numeric_enum!(LifecycleStatus { Unknown = -1, Discovered = 0, Scheduled = 1, ActiveUnconfirmed = 2, Acknowledged = 3, AcknowledgedNeedsReview = 4, SuspendedOrCancelled = 5, Superseded = 6, ExpiredUnconfirmed = 7 });
 numeric_enum!(DataQualityStatus { Unknown = -1, SingleSource = 0, MultiSourceVerified = 1, AnnouncementVerified = 2, DataConflict = 3, Stale = 4, ManualReviewRequired = 5 });
-numeric_enum!(FundingMode { Unknown = -1, MarketValue = 0, FullCash = 1 });
+numeric_enum!(FundingMode { Unknown = -1, MarketValue = 0, FullCash = 1, CreditSubscription = 2 });
+numeric_enum!(SecurityKind { Unknown = 0, Stock = 1, ConvertibleBond = 2 });
 numeric_enum!(ReminderLevel { Unknown = -1, Advance = 0, Morning = 10, BrokerOpening = 15, MarketOpening = 20, Hourly = 30, NoonBoundary = 40, AfternoonOpening = 45, FifteenMinutes = 50, FiveMinutes = 60, TwoMinutes = 70, Final = 80, DataChanged = 90, HealthWarning = 100, BallotCheck = 110, PaymentMorning = 120, PaymentFollowUp = 130, ListingMorning = 140 });
 numeric_enum!(DeliveryState { Unknown = -1, Pending = 0, Leased = 1, Delivered = 2, Collapsed = 3, Cancelled = 4, Failed = 5 });
 numeric_enum!(SecondaryNotificationProvider { Unknown = -1, Disabled = 0, WeCom = 1, DingTalk = 2, Feishu = 3, PushPlus = 4 });
@@ -84,11 +85,28 @@ fn default_source() -> String {
     "default".to_owned()
 }
 
+/// 可转债专属展示字段（不参与提醒规划，只用于列表与详情展示）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BondMeta {
+    /// 发行规模（亿元）。
+    pub issuance_scale: Option<f64>,
+    /// 初始转股价（元/股）。
+    pub conversion_price: Option<f64>,
+    /// 债券评级。
+    pub rating: Option<String>,
+    /// 正股代码。
+    pub underlying_code: Option<String>,
+    /// 正股简称。
+    pub underlying_name: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct IpoEvent {
     pub id: String,
     pub exchange: Exchange,
     pub board: Board,
+    pub security_kind: SecurityKind,
     pub security_code: String,
     pub apply_code: Option<String>,
     pub legacy_code: Option<String>,
@@ -110,6 +128,7 @@ pub struct IpoEvent {
     pub data_conflict: bool,
     pub manual_override_fields: Vec<String>,
     pub sessions: Vec<SubscriptionSession>,
+    pub bond_meta: Option<BondMeta>,
     pub first_seen_at: ChinaDateTime,
     pub updated_at: ChinaDateTime,
 }
@@ -126,6 +145,9 @@ impl IpoEvent {
                 | LifecycleStatus::Superseded
         )
     }
+    pub fn is_bond(&self) -> bool {
+        self.security_kind == SecurityKind::ConvertibleBond
+    }
     pub fn display_code(&self) -> &str {
         self.apply_code.as_deref().unwrap_or(&self.security_code)
     }
@@ -139,6 +161,7 @@ pub struct Candidate {
     pub published_at: Option<ChinaDateTime>,
     pub exchange: Exchange,
     pub board: Board,
+    pub security_kind: SecurityKind,
     pub security_code: Option<String>,
     pub apply_code: Option<String>,
     pub legacy_code: Option<String>,
@@ -155,6 +178,7 @@ pub struct Candidate {
     pub status: IssueStatus,
     pub announcement_url: Option<String>,
     pub sessions: Vec<SubscriptionSession>,
+    pub bond_meta: Option<BondMeta>,
 }
 
 impl Candidate {
@@ -176,6 +200,7 @@ pub struct AppSettings {
     pub shanghai_enabled: bool,
     pub shenzhen_enabled: bool,
     pub beijing_enabled: bool,
+    pub convertible_bond_enabled: bool,
     #[serde(with = "time_format")]
     pub shanghai_broker_accept_start: NaiveTime,
     #[serde(with = "time_format")]
@@ -212,6 +237,7 @@ impl Default for AppSettings {
             shanghai_enabled: true,
             shenzhen_enabled: true,
             beijing_enabled: true,
+            convertible_bond_enabled: true,
             shanghai_broker_accept_start: time(9, 30),
             shenzhen_broker_accept_start: time(9, 15),
             beijing_broker_accept_start: time(9, 15),
@@ -247,6 +273,14 @@ impl AppSettings {
             Exchange::Shenzhen => self.shenzhen_enabled,
             Exchange::Beijing => self.beijing_enabled,
             _ => false,
+        }
+    }
+
+    /// 品种开关：可转债由独立开关控制，股票始终跟随市场开关。
+    pub fn security_kind_enabled(&self, kind: SecurityKind) -> bool {
+        match kind {
+            SecurityKind::ConvertibleBond => self.convertible_bond_enabled,
+            _ => true,
         }
     }
 

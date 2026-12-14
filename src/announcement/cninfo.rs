@@ -1,5 +1,27 @@
 use super::*;
 
+/// 公告身份过滤：股票按证券代码精确匹配；可转债公告在巨潮归档在正股代码下，
+/// 因此同时接受转债代码、申购代码与正股代码。
+pub(crate) enum IdentityFilter<'a> {
+    Stock(Option<&'a str>),
+    Bond(&'a [String]),
+}
+
+pub(crate) fn bond_identity_codes(event: &IpoEvent) -> Vec<String> {
+    let mut codes = vec![event.security_code.clone()];
+    if let Some(apply_code) = event.apply_code.as_ref() {
+        codes.push(apply_code.clone());
+    }
+    if let Some(underlying) = event
+        .bond_meta
+        .as_ref()
+        .and_then(|meta| meta.underlying_code.clone())
+    {
+        codes.push(underlying);
+    }
+    codes
+}
+
 pub(crate) fn search_cninfo_market(
     client: &Client,
     event: &IpoEvent,
@@ -8,6 +30,51 @@ pub(crate) fn search_cninfo_market(
     column: &str,
     provider: &str,
     cancelled: &dyn Fn() -> bool,
+) -> Result<ReferenceSearch> {
+    search_cninfo_pages(
+        client,
+        &event.security_code,
+        from,
+        to,
+        column,
+        provider,
+        cancelled,
+        IdentityFilter::Stock(Some(&event.security_code)),
+    )
+}
+
+pub(crate) fn search_cninfo_bond(
+    client: &Client,
+    event: &IpoEvent,
+    from: NaiveDate,
+    to: NaiveDate,
+    column: &str,
+    provider: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ReferenceSearch> {
+    let codes = bond_identity_codes(event);
+    search_cninfo_pages(
+        client,
+        &event.security_code,
+        from,
+        to,
+        column,
+        provider,
+        cancelled,
+        IdentityFilter::Bond(&codes),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_cninfo_pages(
+    client: &Client,
+    searchkey: &str,
+    from: NaiveDate,
+    to: NaiveDate,
+    column: &str,
+    provider: &str,
+    cancelled: &dyn Fn() -> bool,
+    filter: IdentityFilter<'_>,
 ) -> Result<ReferenceSearch> {
     let landing = "https://www.cninfo.com.cn/new/index";
     ensure_allowed(landing, true)?;
@@ -28,7 +95,7 @@ pub(crate) fn search_cninfo_market(
             ("pageSize", ANNOUNCEMENT_PAGE_SIZE.to_string()),
             ("column", column.to_owned()),
             ("tabName", "fulltext".to_owned()),
-            ("searchkey", event.security_code.clone()),
+            ("searchkey", searchkey.to_owned()),
             ("seDate", date_range.clone()),
             ("plate", String::new()),
             ("stock", String::new()),
@@ -47,8 +114,7 @@ pub(crate) fn search_cninfo_market(
         )?;
         ensure_not_cancelled(cancelled)?;
         let raw = response_text(response, true, cancelled)?;
-        let page_result =
-            parse_cninfo_reference_page_for_event(&raw, Some(&event.security_code), provider)?;
+        let page_result = parse_cninfo_reference_page(&raw, &filter, provider)?;
         references.extend(page_result.references);
         let has_next = pagination_has_next(page, page_result.raw_count, page_result.total)?;
         if !has_next || page >= MAX_ANNOUNCEMENT_PAGES {
@@ -78,9 +144,18 @@ pub(crate) fn parse_cninfo_references_for_event(
         .and_then(deduplicate)
 }
 
+#[cfg(test)]
 pub(crate) fn parse_cninfo_reference_page_for_event(
     raw: &str,
     expected_code: Option<&str>,
+    provider: &str,
+) -> Result<ReferencePage> {
+    parse_cninfo_reference_page(raw, &IdentityFilter::Stock(expected_code), provider)
+}
+
+pub(crate) fn parse_cninfo_reference_page(
+    raw: &str,
+    filter: &IdentityFilter<'_>,
     provider: &str,
 ) -> Result<ReferencePage> {
     let root: Value = serde_json::from_str(raw).context("巨潮公告响应不是有效 JSON")?;
@@ -99,15 +174,23 @@ pub(crate) fn parse_cninfo_reference_page_for_event(
         }
         bail!(
             "巨潮公告响应 announcements=null，但健康空结果计数缺失或非零：totalAnnouncement={total_announcements:?}, totalRecordNum={total_records:?}"
-        );
+        )
     }
     let rows = value
         .as_array()
         .context("巨潮公告 announcements 不是数组")?;
     let mut result = Vec::new();
     for item in rows {
-        if expected_code.is_some_and(|expected| text(item, "secCode").as_deref() != Some(expected))
-        {
+        let sec_code = text(item, "secCode");
+        let identity_matches = match filter {
+            IdentityFilter::Stock(expected) => {
+                expected.is_none_or(|expected| sec_code.as_deref() == Some(expected))
+            }
+            IdentityFilter::Bond(codes) => sec_code
+                .as_deref()
+                .is_some_and(|code| codes.iter().any(|known| known == code)),
+        };
+        if !identity_matches {
             continue;
         }
         let (Some(title), Some(path), Some(id)) = (
@@ -117,7 +200,11 @@ pub(crate) fn parse_cninfo_reference_page_for_event(
         ) else {
             continue;
         };
-        if !is_relevant(&title) {
+        let (relevant, kind): (fn(&str) -> bool, fn(&str) -> String) = match filter {
+            IdentityFilter::Stock(_) => (is_relevant, announcement_type),
+            IdentityFilter::Bond(_) => (is_relevant_bond, bond_announcement_type),
+        };
+        if !relevant(&title) {
             continue;
         }
         if !path.to_ascii_lowercase().ends_with(".pdf")
@@ -146,7 +233,7 @@ pub(crate) fn parse_cninfo_reference_page_for_event(
             title: title.clone(),
             url,
             published_at,
-            announcement_type: Some(announcement_type(&title)),
+            announcement_type: Some(kind(&title)),
         });
     }
     let total = total_announcements

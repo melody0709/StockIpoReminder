@@ -6,6 +6,7 @@ export struct TaskRow {
     name: string,
     market-and-codes: string,
     date-and-cutoff: string,
+    numbers-label: string,
     numbers: string,
     session: string,
     status: string,
@@ -328,6 +329,7 @@ export component MainWindow inherits Window {
     in-out property <string> task-filter-text: "";
     in-out property <int> task-market-filter-index: 0;
     in-out property <int> task-status-filter-index: 0;
+    in-out property <int> task-kind-filter-index: 0;
     in-out property <int> today-visible-count: 0;
     in-out property <int> future-count: 0;
     in-out property <int> future-visible-count: 0;
@@ -342,6 +344,7 @@ export component MainWindow inherits Window {
     in-out property <bool> shanghai-enabled: true;
     in-out property <bool> shenzhen-enabled: true;
     in-out property <bool> beijing-enabled: true;
+    in-out property <bool> convertible-bond-enabled: true;
     in-out property <string> shanghai-start: "09:30";
     in-out property <string> shenzhen-start: "09:15";
     in-out property <string> beijing-start: "09:15";
@@ -691,6 +694,12 @@ export component MainWindow inherits Window {
                 current-index <=> root.task-status-filter-index;
                 selected => { root.refresh-data(); }
             }
+            ComboBox {
+                width: root.compact-width ? 100px : 120px;
+                model: ["全部品种", "新股", "可转债"];
+                current-index <=> root.task-kind-filter-index;
+                selected => { root.refresh-data(); }
+            }
             Text {
                 text: root.active-page == 0
                     ? "显示 " + root.today-visible-count + " / " + root.today-count
@@ -707,6 +716,7 @@ export component MainWindow inherits Window {
                     root.task-filter-text = "";
                     root.task-market-filter-index = 0;
                     root.task-status-filter-index = 0;
+                    root.task-kind-filter-index = 0;
                     root.refresh-data();
                 }
             }
@@ -752,7 +762,7 @@ export component MainWindow inherits Window {
                                     spacing: 5px;
                                     Text { text: "申购日 / 安全截止"; color: #94a3b8; font-size: 12px; }
                                     Text { text: task.date-and-cutoff; color: #f8fafc; font-weight: 600; }
-                                    Text { text: "发行价 / 上限 / 单位"; color: #94a3b8; font-size: 12px; }
+                                    Text { text: task.numbers-label; color: #94a3b8; font-size: 12px; }
                                     Text { text: task.numbers; color: #e2e8f0; wrap: word-wrap; }
                                 }
                                 VerticalBox {
@@ -1356,8 +1366,8 @@ export component MainWindow inherits Window {
                                 if !root.compact-width : HorizontalBox {
                                     spacing: 10px;
                                     Rectangle {
-                                        min-height: 152px;
-                                        max-height: 152px;
+                                        min-height: 190px;
+                                        max-height: 190px;
                                         horizontal-stretch: 1;
                                         border-radius: 9px;
                                         border-width: 1px;
@@ -1373,11 +1383,15 @@ export component MainWindow inherits Window {
                                                 Toggle { label: "深市主板 / 创业板"; checked <=> root.shenzhen-enabled; horizontal-stretch: 1; }
                                                 Toggle { label: "北交所"; checked <=> root.beijing-enabled; horizontal-stretch: 1; }
                                             }
+                                            HorizontalBox {
+                                                spacing: 8px;
+                                                Toggle { label: "可转债申购提醒"; checked <=> root.convertible-bond-enabled; horizontal-stretch: 1; }
+                                            }
                                         }
                                     }
                                     Rectangle {
-                                        min-height: 152px;
-                                        max-height: 152px;
+                                        min-height: 190px;
+                                        max-height: 190px;
                                         horizontal-stretch: 1;
                                         border-radius: 9px;
                                         border-width: 1px;
@@ -1401,8 +1415,8 @@ export component MainWindow inherits Window {
                                     }
                                 }
                                 if root.compact-width : Rectangle {
-                                    min-height: 184px;
-                                    max-height: 184px;
+                                    min-height: 216px;
+                                    max-height: 216px;
                                     border-radius: 9px;
                                     border-width: 1px;
                                     border-color: #26334a;
@@ -1414,6 +1428,7 @@ export component MainWindow inherits Window {
                                         Toggle { label: "沪市主板 / 科创板"; checked <=> root.shanghai-enabled; }
                                         Toggle { label: "深市主板 / 创业板"; checked <=> root.shenzhen-enabled; }
                                         Toggle { label: "北交所"; checked <=> root.beijing-enabled; }
+                                        Toggle { label: "可转债申购提醒"; checked <=> root.convertible-bond-enabled; }
                                     }
                                 }
                                 if root.compact-width : Rectangle {

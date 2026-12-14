@@ -13,6 +13,7 @@ pub(super) fn map_event(row: &Row<'_>) -> rusqlite::Result<IpoEvent> {
         id: row.get("id")?,
         exchange: Exchange::from_i32_tracked("exchange", row.get("exchange")?),
         board: Board::from_i32_tracked("board", row.get("board")?),
+        security_kind: SecurityKind::from_i32_tracked("security_kind", row.get("security_kind")?),
         security_code: row.get("security_code")?,
         apply_code: row.get("apply_code")?,
         legacy_code: row.get("legacy_code")?,
@@ -40,6 +41,7 @@ pub(super) fn map_event(row: &Row<'_>) -> rusqlite::Result<IpoEvent> {
         data_conflict: row.get::<_, i32>("data_conflict")? != 0,
         manual_override_fields: Vec::new(),
         sessions,
+        bond_meta: parse_bond_meta(row.get("bond_meta_json")?),
         first_seen_at: parse_dt(&row.get::<_, String>("first_seen_at")?).map_err(to_sql_error)?,
         updated_at: parse_dt(&row.get::<_, String>("updated_at")?).map_err(to_sql_error)?,
     })
@@ -102,6 +104,10 @@ pub(super) fn map_event_prefixed(row: &Row<'_>) -> rusqlite::Result<IpoEvent> {
         id: row.get("event_id")?,
         exchange: Exchange::from_i32_tracked("exchange", row.get("event_exchange")?),
         board: Board::from_i32_tracked("board", row.get("event_board")?),
+        security_kind: SecurityKind::from_i32_tracked(
+            "security_kind",
+            row.get("event_security_kind")?,
+        ),
         security_code: row.get("event_security_code")?,
         apply_code: row.get("event_apply_code")?,
         legacy_code: row.get("event_legacy_code")?,
@@ -129,10 +135,16 @@ pub(super) fn map_event_prefixed(row: &Row<'_>) -> rusqlite::Result<IpoEvent> {
         data_conflict: row.get::<_, i32>("event_data_conflict")? != 0,
         manual_override_fields: Vec::new(),
         sessions,
+        bond_meta: parse_bond_meta(row.get("event_bond_meta_json")?),
         first_seen_at: parse_dt(&row.get::<_, String>("event_first_seen_at")?)
             .map_err(to_sql_error)?,
         updated_at: parse_dt(&row.get::<_, String>("event_updated_at")?).map_err(to_sql_error)?,
     })
+}
+
+/// 展示字段损坏时按缺失处理：不影响提醒规划，也避免整张列表读取失败。
+pub(super) fn parse_bond_meta(value: Option<String>) -> Option<BondMeta> {
+    value.and_then(|json| serde_json::from_str(&json).ok())
 }
 
 pub(super) fn parse_optional_date(value: Option<String>) -> Option<NaiveDate> {

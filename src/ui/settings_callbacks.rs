@@ -52,6 +52,7 @@ pub(crate) fn wire_settings_callbacks(
             settings.shanghai_enabled = ui.get_shanghai_enabled();
             settings.shenzhen_enabled = ui.get_shenzhen_enabled();
             settings.beijing_enabled = ui.get_beijing_enabled();
+            settings.convertible_bond_enabled = ui.get_convertible_bond_enabled();
             settings.shanghai_broker_accept_start =
                 parse_time(ui.get_shanghai_start().as_str(), "沪市券商受理开始")?;
             settings.shenzhen_broker_accept_start =

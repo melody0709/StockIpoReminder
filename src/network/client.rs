@@ -46,9 +46,9 @@ pub fn probe_source(client: &Client, source: &str) -> Result<()> {
 
 pub(crate) fn source_probe_url(source: &str) -> Option<&'static str> {
     match source {
-        "eastmoney" => Some("https://www.eastmoney.com/"),
+        "eastmoney" | "eastmoney-bond" => Some("https://www.eastmoney.com/"),
         "sse" | "sse-announcement" => Some("https://www.sse.com.cn/"),
-        "cninfo" | "cninfo-announcement" => Some("https://www.cninfo.com.cn/"),
+        "cninfo" | "cninfo-bond" | "cninfo-announcement" => Some("https://www.cninfo.com.cn/"),
         "bse" | "bse-announcement" => Some("https://www.bseinfo.net/newshare/listofissues.html"),
         _ => None,
     }

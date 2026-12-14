@@ -86,6 +86,7 @@ pub fn parse_sse(raw: &str, fetched: ChinaDateTime) -> Result<Vec<Candidate>> {
                 published_at: None,
                 exchange: Exchange::Shanghai,
                 board: detect_board(Exchange::Shanghai, Some(&code), None),
+                security_kind: SecurityKind::Stock,
                 security_code: Some(code),
                 apply_code: None,
                 legacy_code: None,
@@ -106,6 +107,7 @@ pub fn parse_sse(raw: &str, fetched: ChinaDateTime) -> Result<Vec<Candidate>> {
                 },
                 announcement_url: text(item, "ANNOUNCEMENT_URL"),
                 sessions: vec![],
+                bond_meta: None,
             })
         })
         .collect())

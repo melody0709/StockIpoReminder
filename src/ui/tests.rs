@@ -8,6 +8,7 @@ fn filter_event(exchange: Exchange, status: LifecycleStatus) -> IpoEvent {
         id: "fixture-filter".into(),
         exchange,
         board: Board::Main,
+        security_kind: model::SecurityKind::Stock,
         security_code: "601001".into(),
         apply_code: Some("780001".into()),
         legacy_code: Some("730001".into()),
@@ -29,6 +30,7 @@ fn filter_event(exchange: Exchange, status: LifecycleStatus) -> IpoEvent {
         data_conflict: false,
         manual_override_fields: Vec::new(),
         sessions: Vec::new(),
+        bond_meta: None,
         first_seen_at: now,
         updated_at: now,
     }
@@ -149,16 +151,23 @@ fn legacy_taskbar_settings_are_ignored_without_blocking_notification_setup() {
 #[test]
 fn task_filter_combines_text_market_and_status() {
     let event = filter_event(Exchange::Shanghai, LifecycleStatus::ActiveUnconfirmed);
-    assert!(task_matches_filter(&event, "测试", 0, 0));
-    assert!(task_matches_filter(&event, "780001", 1, 1));
-    assert!(task_matches_filter(&event, "730001", 0, 0));
-    assert!(!task_matches_filter(&event, "不存在", 0, 0));
-    assert!(!task_matches_filter(&event, "", 2, 0));
-    assert!(!task_matches_filter(&event, "", 0, 2));
+    assert!(task_matches_filter(&event, "测试", 0, 0, 0));
+    assert!(task_matches_filter(&event, "780001", 1, 1, 0));
+    assert!(task_matches_filter(&event, "730001", 0, 0, 0));
+    assert!(!task_matches_filter(&event, "不存在", 0, 0, 0));
+    assert!(!task_matches_filter(&event, "", 2, 0, 0));
+    assert!(!task_matches_filter(&event, "", 0, 2, 0));
+
+    let mut bond = event.clone();
+    bond.security_kind = model::SecurityKind::ConvertibleBond;
+    assert!(task_matches_filter(&bond, "测试", 0, 0, 0));
+    assert!(!task_matches_filter(&bond, "测试", 0, 0, 1));
+    assert!(task_matches_filter(&bond, "测试", 0, 0, 2));
+    assert!(!task_matches_filter(&event, "测试", 0, 0, 2));
 
     let mut review = event;
     review.data_quality_status = DataQualityStatus::ManualReviewRequired;
-    assert!(task_matches_filter(&review, "人工核验", 1, 3));
+    assert!(task_matches_filter(&review, "人工核验", 1, 3, 0));
 }
 
 #[test]
@@ -185,12 +194,12 @@ fn task_filter_handles_thousands_of_fixed_rows_without_losing_matches() {
 
     let exact = events
         .iter()
-        .filter(|event| task_matches_filter(event, "固定压力样本1999", 0, 0))
+        .filter(|event| task_matches_filter(event, "固定压力样本1999", 0, 0, 0))
         .count();
     assert_eq!(exact, 1);
     let shanghai = events
         .iter()
-        .filter(|event| task_matches_filter(event, "固定压力样本", 1, 1))
+        .filter(|event| task_matches_filter(event, "固定压力样本", 1, 1, 0))
         .count();
     assert_eq!(shanghai, 667);
 }

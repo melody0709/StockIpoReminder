@@ -74,8 +74,13 @@ pub(crate) fn apply_event_details(ui: &MainWindow, data: EventDetailsData) {
     ui.set_selected_title(format!("{} · {}", event.name, event.display_code()).into());
     ui.set_selected_summary(
         format!(
-            "{} · 股票代码 {} · 申购日 {} · 数据版本 {}",
+            "{} · {} {} · 申购日 {} · 数据版本 {}",
             market_name(event.exchange, event.board),
+            if event.is_bond() {
+                "转债代码"
+            } else {
+                "股票代码"
+            },
             event.security_code,
             event
                 .apply_date
@@ -314,6 +319,72 @@ pub(crate) fn format_event_details(
             .collect::<Vec<_>>()
             .join("\n")
     };
+    if event.is_bond() {
+        return format!(
+            "市场：{}\n品种：可转债（信用申购）\n转债代码：{}\n申购代码：{}\n正股：{}（{}）\n申购日期：{}\n面值：{}\n发行规模：{}\n初始转股价：{}\n债券评级：{}\n申购上限：{}\n中签结果日：{}\n缴款日期：{}\n上市日期：{}\n官方申购时段：{}\n安全截止：{}\n任务状态：{}\n数据质量：{}\n事件版本：{}\n最后更新：{}\n\n可转债为信用申购：无需市值，申购当日不缴款；中签后须在缴款日日终前足额缴款，每中 1 手需 1000 元。未足额缴款计入弃购，连续 12 个月内累计 3 次弃购将被限制参与新股与可转债申购。债券仅在发行公告后（约 T-2 ~ T-4）才进入公开数据，因此不会提前很久出现在“未来 60 天”。\n\n正式公告链接\n{}",
+            market_name(event.exchange, event.board),
+            event.security_code,
+            event.apply_code.as_deref().unwrap_or("待核验"),
+            event
+                .bond_meta
+                .as_ref()
+                .and_then(|meta| meta.underlying_name.clone())
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .bond_meta
+                .as_ref()
+                .and_then(|meta| meta.underlying_code.clone())
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .apply_date
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .issue_price
+                .map(|value| format!("{value:.2} 元"))
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .bond_meta
+                .as_ref()
+                .and_then(|meta| meta.issuance_scale)
+                .map(|value| format!("{value:.4} 亿元"))
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .bond_meta
+                .as_ref()
+                .and_then(|meta| meta.conversion_price)
+                .map(|value| format!("{value:.2} 元"))
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .bond_meta
+                .as_ref()
+                .and_then(|meta| meta.rating.clone())
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .max_apply_quantity
+                .map(|value| format!("{value} 手（每手 1000 元）"))
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .ballot_date
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .payment_date
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "待核验".into()),
+            event
+                .listing_date
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "待核验".into()),
+            sessions,
+            crate::core::effective_cutoff(event, settings).format("%H:%M"),
+            lifecycle_text(event.lifecycle_status),
+            quality_text(event.data_quality_status),
+            event.event_version,
+            event.updated_at.format("%Y-%m-%d %H:%M:%S"),
+            announcement_text,
+        );
+    }
     format!(
         "市场：{}\n证券代码：{}\n申购代码：{}\n申购日期：{}\n发行价格：{}\n申购单位：{} 股\n申购上限：{} 股\n所需市值：{}\n所需现金：{}\n中签日期：{}\n缴款日期：{}\n上市日期：{}\n官方申购时段：{}\n安全截止：{}\n任务状态：{}\n数据质量：{}\n事件版本：{}\n最后更新：{}\n\n正式公告链接\n{}",
         market_name(event.exchange, event.board),

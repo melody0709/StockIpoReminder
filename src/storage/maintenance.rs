@@ -105,7 +105,7 @@ impl Database {
             &mut state,
             &mut row_count,
             "events",
-            "SELECT quote(id)||','||quote(exchange)||','||quote(board)||','||quote(security_code)||','||quote(apply_code)||','||quote(legacy_code)||','||quote(name)||','||quote(apply_date)||','||quote(issue_price)||','||quote(lot_size)||','||quote(max_apply_quantity)||','||quote(required_market_value)||','||quote(required_cash)||','||quote(ballot_date)||','||quote(payment_date)||','||quote(listing_date)||','||quote(issue_status)||','||quote(lifecycle_status)||','||quote(event_version)||','||quote(announcement_url)||','||quote(data_quality_status)||','||quote(data_conflict)||','||quote(sessions_json) FROM ipo_events ORDER BY id",
+            "SELECT quote(id)||','||quote(exchange)||','||quote(board)||','||quote(security_kind)||','||quote(security_code)||','||quote(apply_code)||','||quote(legacy_code)||','||quote(name)||','||quote(apply_date)||','||quote(issue_price)||','||quote(lot_size)||','||quote(max_apply_quantity)||','||quote(required_market_value)||','||quote(required_cash)||','||quote(ballot_date)||','||quote(payment_date)||','||quote(listing_date)||','||quote(issue_status)||','||quote(lifecycle_status)||','||quote(event_version)||','||quote(announcement_url)||','||quote(data_quality_status)||','||quote(data_conflict)||','||quote(sessions_json)||','||quote(bond_meta_json) FROM ipo_events ORDER BY id",
         )?;
         append_fingerprint_rows(
             &connection,

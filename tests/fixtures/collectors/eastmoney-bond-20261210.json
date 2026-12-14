@@ -1,0 +1,42 @@
+{
+  "version": "ce616b5426552921cf7f3a9af839dac5",
+  "result": {
+    "pages": 1,
+    "data": [
+      {
+        "SECURITY_CODE": "113712",
+        "SECURITY_NAME_ABBR": "圣晖转债",
+        "CORRECODE": "754163",
+        "PUBLIC_START_DATE": "2026-11-23 00:00:00",
+        "BOND_START_DATE": "2026-11-25 00:00:00",
+        "LISTING_DATE": "2026-12-14 00:00:00",
+        "ACTUAL_ISSUE_SCALE": 5.5,
+        "ISSUE_PRICE": 100,
+        "ONLINE_GENERAL_AAU": 1000,
+        "RATING": "AA-",
+        "CONVERT_STOCK_CODE": "603163",
+        "SECURITY_SHORT_NAME": "圣晖集成",
+        "INITIAL_TRANSFER_PRICE": 66.46
+      },
+      {
+        "SECURITY_CODE": "111027",
+        "SECURITY_NAME_ABBR": "百龙转债",
+        "CORRECODE": "713016",
+        "PUBLIC_START_DATE": "2026-11-16 00:00:00",
+        "BOND_START_DATE": "2026-11-18 00:00:00",
+        "LISTING_DATE": "2026-12-03 00:00:00",
+        "ACTUAL_ISSUE_SCALE": 7.48149,
+        "ISSUE_PRICE": 100,
+        "ONLINE_GENERAL_AAU": 1000,
+        "RATING": "AA",
+        "CONVERT_STOCK_CODE": "605016",
+        "SECURITY_SHORT_NAME": "百龙创园",
+        "INITIAL_TRANSFER_PRICE": 19.42
+      }
+    ],
+    "count": 2
+  },
+  "success": true,
+  "message": "ok",
+  "code": 0
+}

@@ -38,6 +38,7 @@ pub fn parse_cninfo(raw: &str, fetched: ChinaDateTime) -> Result<Vec<Candidate>>
                 published_at: None,
                 exchange: Exchange::Shenzhen,
                 board: detect_board(Exchange::Shenzhen, Some(&code), None),
+                security_kind: SecurityKind::Stock,
                 security_code: Some(code.clone()),
                 apply_code: Some(code),
                 legacy_code: None,
@@ -54,6 +55,7 @@ pub fn parse_cninfo(raw: &str, fetched: ChinaDateTime) -> Result<Vec<Candidate>>
                 status: status_from_dates(apply_date, today, false, false),
                 announcement_url: None,
                 sessions: vec![],
+                bond_meta: None,
             })
         })
         .collect())

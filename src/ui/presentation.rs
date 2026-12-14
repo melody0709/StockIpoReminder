@@ -145,6 +145,9 @@ pub(crate) fn reminder_body(
             event.display_code()
         );
     }
+    if event.is_bond() {
+        return bond_reminder_body(event, level);
+    }
     if level == ReminderLevel::BallotCheck {
         return format!(
             "中签结果查询日期：{}\n股票代码：{}\n请登录券商客户端或核对正式公告查询中签结果。本程序不会读取券商账户，也不会自动判断是否中签。",
@@ -191,6 +194,54 @@ pub(crate) fn reminder_body(
             .issue_price
             .map(|value| format!("{value:.2} 元"))
             .unwrap_or_else(|| "待核验".into())
+    )
+}
+
+/// 可转债提醒文案：资金语义与股票完全不同（信用申购、T+2 缴款、弃购有禁打新惩罚），
+/// 必须与股票文案分开，避免误导。
+fn bond_reminder_body(event: &IpoEvent, level: ReminderLevel) -> String {
+    if level == ReminderLevel::BallotCheck {
+        return format!(
+            "可转债中签结果查询日期：{}\n转债代码：{}\n请登录券商客户端或核对正式公告查询中签结果。本程序不会读取券商账户，也不会自动判断是否中签。",
+            event
+                .ballot_date
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "待核验".into()),
+            event.security_code,
+        );
+    }
+    if matches!(
+        level,
+        ReminderLevel::PaymentMorning | ReminderLevel::PaymentFollowUp
+    ) {
+        let phase = if level == ReminderLevel::PaymentMorning {
+            "今天是公开数据标记的缴款日（T+2），请尽早检查"
+        } else {
+            "缴款日已到下午，请再次确认"
+        };
+        return format!(
+            "{phase}\n缴款日期：{}\n转债代码：{}\n可转债中签后须在当日日终前足额缴款，每中 1 手需 1000 元；未足额缴款计入弃购，连续 12 个月内累计 3 次弃购将被限制参与新股与可转债申购。请登录券商客户端核对中签与资金；本程序不会读取账户或确认缴款结果。",
+            event
+                .payment_date
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "待核验".into()),
+            event.security_code,
+        );
+    }
+    if level == ReminderLevel::ListingMorning {
+        return format!(
+            "公开数据标记今天为可转债上市日：{}\n转债代码：{}\n请在开盘前核对交易所公告和行情软件。可转债存在破发与违约风险，本提醒不读取持仓、不跟踪收益，也不代表证券已经可以正常交易。",
+            event
+                .listing_date
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "待核验".into()),
+            event.security_code,
+        );
+    }
+    format!(
+        "{}\n申购代码：{}\n信用申购：无需市值，申购当日不缴款；最小 1 手（1000 元），常见顶格上限 1000 手（100 万元）。\n请在券商客户端完成后点击“确认已申购”。",
+        reminder_level_text(level),
+        event.display_code()
     )
 }
 
