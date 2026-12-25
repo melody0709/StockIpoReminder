@@ -597,9 +597,15 @@ fn test_parse_and_format_amount_in_ui() {
 }
 
 #[test]
-fn payment_reminder_kinds_cover_all_four_account_types() {
-    // 弹窗「打开还款提醒」和「本期已还」都必须覆盖信用贷，否则会跳错页面或报不支持。
-    for kind in ["credit_card", "mortgage", "auto_loan", "credit_loan"] {
+fn payment_reminder_kinds_cover_all_five_account_types() {
+    // 弹窗「打开还款提醒」和「本期已还」必须覆盖五类账户，否则会跳错页面或报不支持。
+    for kind in [
+        "credit_card",
+        "mortgage",
+        "auto_loan",
+        "credit_loan",
+        "online_loan",
+    ] {
         assert!(is_payment_reminder_kind(kind), "{kind}");
         assert!(opens_payment_page(kind), "{kind}");
     }
@@ -607,6 +613,103 @@ fn payment_reminder_kinds_cover_all_four_account_types() {
     assert!(!is_payment_reminder_kind("payment"));
     assert!(!opens_payment_page("reverse_repo"));
     assert!(!is_payment_reminder_kind("reverse_repo"));
+}
+
+#[test]
+fn finance_reminder_action_only_opens_main_window_on_failure() {
+    use crate::finance::{PaymentAccount, PaymentAccountKind, cycle_key};
+
+    struct HeadlessPlatform;
+    impl slint::platform::Platform for HeadlessPlatform {
+        fn create_window_adapter(
+            &self,
+        ) -> std::result::Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError>
+        {
+            Ok(
+                slint::platform::software_renderer::MinimalSoftwareWindow::new(
+                    slint::platform::software_renderer::RepaintBufferType::ReusedBuffer,
+                ),
+            )
+        }
+    }
+
+    slint::platform::set_platform(Box::new(HeadlessPlatform)).unwrap();
+    let root = std::env::temp_dir().join(format!(
+        "stock-ipo-reminder-action-ui-test-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let database = crate::storage::Database::new(&root);
+    database.initialize().unwrap();
+    let runtime = RuntimeHandle::for_test(database.clone());
+    let ui = MainWindow::new().unwrap();
+    let reminder = ReminderWindow::new().unwrap();
+    wire_reminder_callbacks(&reminder, &ui, runtime);
+    assert!(!ui.window().is_visible());
+
+    let now = crate::core::now_china();
+    let today = now.date_naive();
+    reminder.invoke_request_finance_action(
+        "reverse_repo".into(),
+        "reverse-repo".into(),
+        "".into(),
+        today.format("%Y-%m-%d").to_string().into(),
+    );
+    assert!(database.repo_day_acked(today).unwrap());
+    assert!(
+        !ui.window().is_visible(),
+        "保存成功后不应从托盘主动打开主窗口"
+    );
+
+    let current = cycle_key(today);
+    database
+        .save_payment_account(&PaymentAccount {
+            id: "online-loan".into(),
+            kind: PaymentAccountKind::OnlineLoan,
+            alias: "网贷测试".into(),
+            bank_id: None,
+            bank_name: None,
+            due_day: 20,
+            remind_time: model::time(9, 0),
+            lead_days: vec![0],
+            overdue_enabled: true,
+            enabled: true,
+            first_tracked_cycle: current.clone(),
+            final_cycle: None,
+            closed_at: None,
+            rules_changed_at: now,
+            created_at: now,
+            updated_at: now,
+            amount: None,
+            total_amount: None,
+            amount_cycle: None,
+        })
+        .unwrap();
+    reminder.invoke_request_finance_action(
+        "online_loan".into(),
+        "online-loan".into(),
+        current.clone().into(),
+        "".into(),
+    );
+    assert_eq!(
+        database
+            .payment_account_settled("online-loan")
+            .unwrap()
+            .as_deref(),
+        Some(current.as_str())
+    );
+    assert!(!ui.window().is_visible());
+
+    reminder.invoke_request_finance_action(
+        "credit_card".into(),
+        "missing-account".into(),
+        "2026-12".into(),
+        "".into(),
+    );
+    assert!(ui.window().is_visible(), "保存失败必须显示错误");
+    assert!(ui.get_status_text().contains("保存提醒处理状态失败"));
+
+    let _ = ui.hide();
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

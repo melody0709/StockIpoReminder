@@ -4,7 +4,7 @@ use super::*;
 pub(crate) fn is_payment_reminder_kind(kind: &str) -> bool {
     matches!(
         kind,
-        "credit_card" | "mortgage" | "auto_loan" | "credit_loan"
+        "credit_card" | "mortgage" | "auto_loan" | "credit_loan" | "online_loan"
     )
 }
 
@@ -101,11 +101,12 @@ pub(crate) fn wire_reminder_callbacks(
                 repo_ack_date(event_date.as_str(), crate::core::now_china().date_naive())
                     .and_then(|date| action_runtime.set_repo_day_acked(date, true))
             }
-            "credit_card" | "mortgage" | "auto_loan" | "credit_loan" => {
+            "credit_card" | "mortgage" | "auto_loan" | "credit_loan" | "online_loan" => {
                 action_runtime.mark_payment_account_paid(&source_id, &cycle_key)
             }
             _ => Err(anyhow::anyhow!("不支持的理财提醒类型：{kind}")),
         };
+        let save_succeeded = result.is_ok();
         if let Some(main_window) = action_main.upgrade() {
             if let Err(error) = result {
                 main_window.set_status_text(format!("保存提醒处理状态失败：{error:#}").into());
@@ -123,7 +124,9 @@ pub(crate) fn wire_reminder_callbacks(
             );
             let _ = refresh_finance_ui(&main_window, &action_runtime);
             main_window.set_active_page(if is_payment { 5 } else { 4 });
-            show_and_repaint(&main_window);
+            if !save_succeeded {
+                show_and_repaint(&main_window);
+            }
         }
         action_runtime.notify_ui();
     });

@@ -268,12 +268,45 @@ mod tests {
         let wake_at = |now: &str| next_finance_wake(&database, dt(now), &BTreeMap::new()).unwrap();
 
         present("2026-11-17T09:00:00+08:00");
+        assert!(
+            reminders_at("2026-11-17T12:00:00+08:00").is_empty(),
+            "提前提醒日不追催"
+        );
+
+        // 还款日当天：09:00 展示后，10:30 同槽不重复，12:00 触发追催，wake 精准排到下一个 3 小时槽。
         present("2026-11-20T09:00:00+08:00");
+        assert!(
+            reminders_at("2026-11-20T10:30:00+08:00").is_empty(),
+            "还款日同一槽位不重复"
+        );
+        assert_eq!(
+            wake_at("2026-11-20T10:30:00+08:00"),
+            Some(dt("2026-11-20T12:00:00+08:00")),
+            "还款日未还时下一次唤醒是下一个 3 小时追催槽"
+        );
+        let due_noon = reminders_at("2026-11-20T12:00:00+08:00");
+        assert_eq!(due_noon.len(), 1);
+        assert_eq!(due_noon[0].0, "online_loan:loan:2026-11:0:2026-11-20:1200");
+        assert_eq!(due_noon[0].1, "网贷还款提醒 · 今天到期（尚未标记已还）");
+        present("2026-11-20T12:00:00+08:00");
+
+        // 逾期第 1 天：09:00 展示后，10:30 同槽不重复，15:00 追催命中 15:00 槽（不堆叠 12:00）。
         present("2026-11-21T09:00:00+08:00");
         assert!(
-            reminders_at("2026-11-21T15:00:00+08:00").is_empty(),
-            "逾期第 1 天展示过就不再重复"
+            reminders_at("2026-11-21T10:30:00+08:00").is_empty(),
+            "逾期第 1 天同一槽位展示过不再重复"
         );
+        let overdue_afternoon = reminders_at("2026-11-21T15:00:00+08:00");
+        assert_eq!(overdue_afternoon.len(), 1);
+        assert_eq!(
+            overdue_afternoon[0].0,
+            "online_loan:loan:2026-11:overdue:2026-11-20:2026-11-21:1500"
+        );
+        assert_eq!(
+            overdue_afternoon[0].1,
+            "网贷还款提醒 · 已逾期 1 天（尚未标记已还）"
+        );
+        present("2026-11-21T15:00:00+08:00");
 
         let second_day = reminders_at("2026-11-22T09:00:00+08:00");
         assert_eq!(second_day.len(), 1);
@@ -289,8 +322,13 @@ mod tests {
         assert_eq!(fifth_day[0].1, "网贷还款提醒 · 已逾期 5 天");
         assert_eq!(
             wake_at("2026-11-25T10:00:00+08:00"),
+            Some(dt("2026-11-25T12:00:00+08:00")),
+            "逾期未还时下一次唤醒是当天下一个 3 小时追催槽"
+        );
+        assert_eq!(
+            wake_at("2026-11-25T21:30:00+08:00"),
             Some(dt("2026-11-26T09:00:00+08:00")),
-            "逾期未还时下一次唤醒是明天的提醒时间"
+            "当天末槽之后下一次唤醒是明天的提醒时间"
         );
 
         database
